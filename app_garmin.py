@@ -614,6 +614,8 @@ def gerar_texto_ia(prompt_texto):
             }
             if "gpt-oss" in mod.lower():
                 payload["reasoning_effort"] = "low"
+            elif "qwen" in mod.lower():
+                payload["reasoning_effort"] = "none"
             resp = requests.post(url, headers=headers, json=payload, timeout=90)
             if resp.status_code == 400:
                 # Fallback limpo caso o modelo não aceite reasoning_effort ou 8192 tokens
@@ -656,6 +658,52 @@ def gerar_texto_ia(prompt_texto):
         ultimo_erro = f"Status {resp.status_code} [{mod}]: {resp.text}"
 
     raise RuntimeError(f"Não foi possível autenticar na API. Detalhe: {ultimo_erro}")
+
+def sanitizar_bloco_ia(texto):
+    if not texto:
+        return ""
+    txt = re.sub(r'<think>.*?</think>', '', str(texto), flags=re.DOTALL)
+    txt = txt.replace('\u202f', ' ').replace('\u00a0', ' ').replace('\u2011', '-')
+    linhas_ok = []
+    proibidos_meta = (
+        "recomendação de vigilância", "recomendacao de vigilancia",
+        "recomendação de monitoramento", "recomendacao de monitoramento",
+        "nota de integridade", "conforme política de auditoria",
+        "conforme politica de auditoria", "nenhuma suposição externa"
+    )
+    for ln in txt.splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        # Remove linhas de tabela Markdown ou separadores caso o modelo tente repetir tabelas
+        if (s.startswith("|") and s.count("|") >= 2) or s.startswith("---") or s.startswith("#"):
+            continue
+        s_low = s.lower()
+        if any(p in s_low for p in proibidos_meta):
+            continue
+        s = re.sub(r'(?i)t[ií]tulo\s+t[eé]cnico\s*[:–—-]\s*', '', s)
+        linhas_ok.append(s)
+    return "\n".join(linhas_ok).strip()
+
+def extrair_secoes_ia(texto_bruto, tags, fallbacks=None):
+    """Extrai blocos delimitados por [[TAG]] da resposta enxuta da IA e aplica sanitização e fallback."""
+    fallbacks = fallbacks or {}
+    txt = re.sub(r'<think>.*?</think>', '', str(texto_bruto), flags=re.DOTALL).strip()
+    resultado = {}
+    padrao = re.compile(r'(?:^|\n)\s*(?:#+\s*)?(?:\*\*)?\[\[\s*([A-Z0-9_]+)\s*\]\](?:\*\*)?\s*:?\s*', re.IGNORECASE)
+    matches = list(padrao.finditer(txt))
+    encontrados = {}
+    for idx, m in enumerate(matches):
+        chave = m.group(1).upper().replace("_", "")
+        ini = m.end()
+        fim = matches[idx + 1].start() if idx + 1 < len(matches) else len(txt)
+        encontrados[chave] = sanitizar_bloco_ia(txt[ini:fim])
+
+    for tg in tags:
+        k_norm = tg.upper().replace("_", "")
+        val = encontrados.get(k_norm, "").strip()
+        resultado[tg] = val if val else fallbacks.get(tg, "")
+    return resultado
 
 
 # ==========================================
@@ -2890,100 +2938,123 @@ if arquivos_up:
                                     )
                                     txt_aud_form = "\n".join(aud_form) if aud_form else "- Nenhuma excedência de Arco Amarelo ou Linha Vermelha detectada."
 
+                                    # Tabelas 100% determinísticas montadas em Python (zero erro numérico / zero truncamento)
+                                    def _st_lim_f(col_l, col_a, red_v, yel_v=None, df_l=df_merge, df_a=df_merge, is_g=False):
+                                        vl = float(df_l[col_l].dropna().max()) if (col_l in df_l.columns and not df_l[col_l].dropna().empty) else np.nan
+                                        va = float(df_a[col_a].dropna().max()) if (col_a in df_a.columns and not df_a[col_a].dropna().empty) else np.nan
+                                        if is_g:
+                                            vlm = float(df_l[col_l].dropna().min()) if (col_l in df_l.columns and not df_l[col_l].dropna().empty) else np.nan
+                                            vam = float(df_a[col_a].dropna().min()) if (col_a in df_a.columns and not df_a[col_a].dropna().empty) else np.nan
+                                            ex_l = (red_v is not None and pd.notna(vl) and vl > red_v) or (l_g_min is not None and pd.notna(vlm) and vlm < l_g_min)
+                                            ex_a = (red_v is not None and pd.notna(va) and va > red_v) or (l_g_min is not None and pd.notna(vam) and vam < l_g_min)
+                                            if ex_l and ex_a: return "Linha Vermelha (Líder e Ala)"
+                                            if ex_l: return "Linha Vermelha (Líder)"
+                                            if ex_a: return "Linha Vermelha (Ala)"
+                                            return "Dentro do limite"
+                                        res = []
+                                        for nm, v in [("Líder", vl), ("Ala", va)]:
+                                            if pd.isna(v): continue
+                                            if red_v is not None and v > red_v: res.append(f"{nm}: Linha Vermelha")
+                                            elif yel_v is not None and v > yel_v: res.append(f"{nm}: Arco Amarelo")
+                                        return " | ".join(res) if res else "Dentro do limite"
+
+                                    tab_f1 = f"""| Métrica de Formação | Valor Registrado |
+| :--- | :--- |
+| Tempo Total Sincronizado | {dur_sync} |
+| Separação Horizontal (Mín / Média / Mediana / P90 / Máx) | {_sf('Distancia_m', 'min', '{:.1f}')} / {_sf('Distancia_m', 'mean', '{:.1f}')} / {_sf('Distancia_m', 'median', '{:.1f}')} / {_sf('Distancia_m', 'p90', '{:.1f}')} / {_sf('Distancia_m', 'max', '{:.1f}')} m |
+| Momento de Maior Afastamento | {hora_max_dist} |
+| Distribuição de Proximidade (<=50m / 50–150m / >150m) | {pct_cerrada:.1f}% / {pct_media:.1f}% / {pct_afastada:.1f}% |
+| Diferencial Vertical Absoluto (Médio / Máximo) | {diff_alt_med} / {diff_alt_max} |"""
+
+                                    tab_f2 = f"""| Parâmetro | Líder | Ala | Diferença (Líder - Ala) |
+| :--- | :--- | :--- | :--- |
+                                    | Altitude MSL Média / Máx (ft) | {_sf('AltMSL_lider', 'mean', '{:.0f}')} / {_sf('AltMSL_lider', 'max', '{:.0f}')} | {_sf('AltMSL_ala', 'mean', '{:.0f}')} / {_sf('AltMSL_ala', 'max', '{:.0f}')} | {_diff_la('AltMSL', 'mean', '{:+.0f}')} / {_diff_la('AltMSL', 'max', '{:+.0f}')} |
+| Velocidade IAS Média / Máx (kt) | {_sf('IAS_lider', 'mean', '{:.1f}')} / {_sf('IAS_lider', 'max', '{:.1f}')} | {_sf('IAS_ala', 'mean', '{:.1f}')} / {_sf('IAS_ala', 'max', '{:.1f}')} | {_diff_la('IAS', 'mean', '{:+.1f}')} / {_diff_la('IAS', 'max', '{:+.1f}')} |
+| Força G Mín / Máx (G) | {_sf('NormAc_lider', 'min', '{:+.2f}')} / {_sf('NormAc_lider', 'max', '{:+.2f}')} | {_sf('NormAc_ala', 'min', '{:+.2f}')} / {_sf('NormAc_ala', 'max', '{:+.2f}')} | {_diff_la('NormAc', 'min', '{:+.2f}')} / {_diff_la('NormAc', 'max', '{:+.2f}')} |
+| Pitch Mín / Máx (º) | {_sf('Pitch_lider', 'min', '{:+.1f}')} / {_sf('Pitch_lider', 'max', '{:+.1f}')} | {_sf('Pitch_ala', 'min', '{:+.1f}')} / {_sf('Pitch_ala', 'max', '{:+.1f}')} | {_diff_la('Pitch', 'min', '{:+.1f}')} / {_diff_la('Pitch', 'max', '{:+.1f}')} |
+| Roll Mín / Máx (º) | {_sf('Roll_lider', 'min', '{:+.1f}')} / {_sf('Roll_lider', 'max', '{:+.1f}')} | {_sf('Roll_ala', 'min', '{:+.1f}')} / {_sf('Roll_ala', 'max', '{:+.1f}')} | {_diff_la('Roll', 'min', '{:+.1f}')} / {_diff_la('Roll', 'max', '{:+.1f}')} |""".replace("                                    |", "|")
+
+                                    tab_f3 = f"""| Parâmetro | Aeronave | Média | P95 | Máximo | Oscilação (Std) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Torque (lb.ft) | Líder | {_sf('E1 Torq ft lbs_lider', 'mean', '{:.0f}')} | {_sf('E1 Torq ft lbs_lider', 'p95', '{:.0f}')} | {_sf('E1 Torq ft lbs_lider', 'max', '{:.0f}')} | {_sf('E1 Torq ft lbs_lider', 'std', '{:.0f}')} |
+| Torque (lb.ft) | Ala | {_sf('E1 Torq ft lbs_ala', 'mean', '{:.0f}')} | {_sf('E1 Torq ft lbs_ala', 'p95', '{:.0f}')} | {_sf('E1 Torq ft lbs_ala', 'max', '{:.0f}')} | {_sf('E1 Torq ft lbs_ala', 'std', '{:.0f}')} |
+| Temperatura T5 / ITT (ºC) | Líder | {_sf('E1 ITT_lider', 'mean', '{:.0f}')} | {_sf('E1 ITT_lider', 'p95', '{:.0f}')} | {_sf('E1 ITT_lider', 'max', '{:.0f}')} | {_sf('E1 ITT_lider', 'std', '{:.1f}')} |
+| Temperatura T5 / ITT (ºC) | Ala | {_sf('E1 ITT_ala', 'mean', '{:.0f}')} | {_sf('E1 ITT_ala', 'p95', '{:.0f}')} | {_sf('E1 ITT_ala', 'max', '{:.0f}')} | {_sf('E1 ITT_ala', 'std', '{:.1f}')} |
+| Gerador de Gás Ng (%) | Líder | {_sf('E1 NG_lider', 'mean', '{:.1f}')} | {_sf('E1 NG_lider', 'p95', '{:.1f}')} | {_sf('E1 NG_lider', 'max', '{:.1f}')} | {_sf('E1 NG_lider', 'std', '{:.2f}')} |
+| Gerador de Gás Ng (%) | Ala | {_sf('E1 NG_ala', 'mean', '{:.1f}')} | {_sf('E1 NG_ala', 'p95', '{:.1f}')} | {_sf('E1 NG_ala', 'max', '{:.1f}')} | {_sf('E1 NG_ala', 'std', '{:.2f}')} |
+| Rotação da Hélice Nh (%) | Líder | {_sf('E1 NP %_lider', 'mean', '{:.1f}')} | - | {_sf('E1 NP %_lider', 'max', '{:.1f}')} | - |
+| Rotação da Hélice Nh (%) | Ala | {_sf('E1 NP %_ala', 'mean', '{:.1f}')} | - | {_sf('E1 NP %_ala', 'max', '{:.1f}')} | - |
+| Temp. Óleo - OilT (ºC) | Líder | {_sf('E1 OilT_Celsius_lider', 'mean', '{:.0f}', df_on_l)} | {_sf('E1 OilT_Celsius_lider', 'p95', '{:.0f}', df_on_l)} | {_sf('E1 OilT_Celsius_lider', 'max', '{:.0f}', df_on_l)} | {_sf('E1 OilT_Celsius_lider', 'std', '{:.1f}', df_on_l)} |
+| Temp. Óleo - OilT (ºC) | Ala | {_sf('E1 OilT_Celsius_ala', 'mean', '{:.0f}', df_on_a)} | {_sf('E1 OilT_Celsius_ala', 'p95', '{:.0f}', df_on_a)} | {_sf('E1 OilT_Celsius_ala', 'max', '{:.0f}', df_on_a)} | {_sf('E1 OilT_Celsius_ala', 'std', '{:.1f}', df_on_a)} |"""
+
+                                    tab_f4 = f"""| Limite Operacional | Referência ({projeto_atual}) | Líder (Pico) | Ala (Pico) | Conformidade |
+| :--- | :--- | :--- | :--- | :--- |
+| Força G | {l_g_min}G a +{l_g_max}G | {_sf('NormAc_lider', 'max', '{:+.2f}')} G | {_sf('NormAc_ala', 'max', '{:+.2f}')} G | {_st_lim_f('NormAc_lider', 'NormAc_ala', l_g_max, is_g=True)} |
+| Torque Red Line | {l_tq_red} lb.ft | {_sf('E1 Torq ft lbs_lider', 'max', '{:.0f}')} lb.ft | {_sf('E1 Torq ft lbs_ala', 'max', '{:.0f}')} lb.ft | {_st_lim_f('E1 Torq ft lbs_lider', 'E1 Torq ft lbs_ala', l_tq_red, l_tq_yel)} |
+| T5 / ITT Amarelo / Red | {l_itt_yel} / {l_itt_red} ºC | {_sf('E1 ITT_lider', 'max', '{:.0f}')} ºC | {_sf('E1 ITT_ala', 'max', '{:.0f}')} ºC | {_st_lim_f('E1 ITT_lider', 'E1 ITT_ala', l_itt_red, l_itt_yel)} |
+| Ng Amarelo / Red | {l_ng_yel} / {l_ng_red}% | {_sf('E1 NG_lider', 'max', '{:.1f}')}% | {_sf('E1 NG_ala', 'max', '{:.1f}')}% | {_st_lim_f('E1 NG_lider', 'E1 NG_ala', l_ng_red, l_ng_yel)} |
+| Nh Red Line | {l_nh_red}% | {_sf('E1 NP %_lider', 'max', '{:.1f}')}% | {_sf('E1 NP %_ala', 'max', '{:.1f}')}% | {_st_lim_f('E1 NP %_lider', 'E1 NP %_ala', l_nh_red, l_nh_yel)} |
+| OilT Red Line (Regime) | {l_oilt_red} ºC | {_sf('E1 OilT_Celsius_lider', 'max', '{:.0f}', df_on_l)} ºC | {_sf('E1 OilT_Celsius_ala', 'max', '{:.0f}', df_on_a)} ºC | {_st_lim_f('E1 OilT_Celsius_lider', 'E1 OilT_Celsius_ala', l_oilt_red, None, df_on_l, df_on_a)} |"""
+
                                     prompt_form = f"""
-Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual}), comparando com profundidade de Engenharia de Ensaios em Voo a geometria tática, o sincronismo energético e a carga de trabalho propulsiva entre LÍDER e ALA.
+As tabelas técnicas da missão em formatura ({projeto_atual}: Líder {arq_lider} vs. Ala {arq_ala}) já estão prontas abaixo e serão inseridas automaticamente pelo sistema.
+Sua função é escrever EXCLUSIVAMENTE a interpretação técnica de engenharia para cada seção dentro das 5 tags exatas abaixo. NÃO repita tabelas Markdown (`|...|`) e NÃO crie títulos `#`.
 
-=== 1. IDENTIFICAÇÃO E GEOMETRIA TÁTICA ===
-- Aeronave Líder (Nº 1): {arq_lider}
-- Aeronave Ala (Nº 2): {arq_ala}
-- Tempo Total Sincronizado: {dur_sync}
-- Separação Horizontal (m): Mínima {_sf('Distancia_m', 'min', '{:.1f}')} m | Média {_sf('Distancia_m', 'mean', '{:.1f}')} m | Mediana (P50) {_sf('Distancia_m', 'median', '{:.1f}')} m | P90 {_sf('Distancia_m', 'p90', '{:.1f}')} m | Máxima {_sf('Distancia_m', 'max', '{:.1f}')} m
-- Momento de Maior Afastamento: {hora_max_dist}
-- Distribuição de Proximidade: {pct_cerrada:.1f}% do tempo <= 50 m | {pct_media:.1f}% entre 50 m e 150 m | {pct_afastada:.1f}% > 150 m
-- Diferencial Vertical Absoluto (|Alt Ala - Alt Líder|): Médio {diff_alt_med} | Máximo {diff_alt_max}
+=== DADOS CONSOLIDADOS DA FORMATURA ===
+[TABELA 1 — GEOMETRIA]
+{tab_f1}
 
-=== 2. DINÂMICA DE VOO E MANOBRAS (VALORES E DIFERENÇAS JÁ CALCULADOS — COPIE EXATAMENTE) ===
-- Altitude MSL Média / Máx (ft): Líder {_sf('AltMSL_lider', 'mean', '{:.0f}')} / {_sf('AltMSL_lider', 'max', '{:.0f}')} | Ala {_sf('AltMSL_ala', 'mean', '{:.0f}')} / {_sf('AltMSL_ala', 'max', '{:.0f}')} | Diferença (Líder - Ala): {_diff_la('AltMSL', 'mean', '{:+.0f}')} / {_diff_la('AltMSL', 'max', '{:+.0f}')}
-- Velocidade IAS Média / Máx (kt): Líder {_sf('IAS_lider', 'mean', '{:.1f}')} / {_sf('IAS_lider', 'max', '{:.1f}')} | Ala {_sf('IAS_ala', 'mean', '{:.1f}')} / {_sf('IAS_ala', 'max', '{:.1f}')} | Diferença (Líder - Ala): {_diff_la('IAS', 'mean', '{:+.1f}')} / {_diff_la('IAS', 'max', '{:+.1f}')}
-- Força G Mín / Máx (G): Líder {_sf('NormAc_lider', 'min', '{:+.2f}')} / {_sf('NormAc_lider', 'max', '{:+.2f}')} | Ala {_sf('NormAc_ala', 'min', '{:+.2f}')} / {_sf('NormAc_ala', 'max', '{:+.2f}')} | Diferença (Líder - Ala): {_diff_la('NormAc', 'min', '{:+.2f}')} / {_diff_la('NormAc', 'max', '{:+.2f}')}
-- Pitch Mín / Máx (º): Líder {_sf('Pitch_lider', 'min', '{:+.1f}')} / {_sf('Pitch_lider', 'max', '{:+.1f}')} | Ala {_sf('Pitch_ala', 'min', '{:+.1f}')} / {_sf('Pitch_ala', 'max', '{:+.1f}')} | Diferença (Líder - Ala): {_diff_la('Pitch', 'min', '{:+.1f}')} / {_diff_la('Pitch', 'max', '{:+.1f}')}
-- Roll Mín / Máx (º): Líder {_sf('Roll_lider', 'min', '{:+.1f}')} / {_sf('Roll_lider', 'max', '{:+.1f}')} | Ala {_sf('Roll_ala', 'min', '{:+.1f}')} / {_sf('Roll_ala', 'max', '{:+.1f}')} | Diferença (Líder - Ala): {_diff_la('Roll', 'min', '{:+.1f}')} / {_diff_la('Roll', 'max', '{:+.1f}')}
+[TABELA 2 — DINÂMICA]
+{tab_f2}
 
-=== 3. PERFORMANCE E CARGA DE TRABALHO DOS MOTORES (LÍDER VS ALA) ===
-- Torque (lb.ft):
-  * Líder: Média {_sf('E1 Torq ft lbs_lider', 'mean', '{:.0f}')} | P95 {_sf('E1 Torq ft lbs_lider', 'p95', '{:.0f}')} | Máx {_sf('E1 Torq ft lbs_lider', 'max', '{:.0f}')} ({_margem_f('E1 Torq ft lbs_lider', l_tq_red, 'lb.ft')}) | Std {_sf('E1 Torq ft lbs_lider', 'std', '{:.0f}')}
-  * Ala:   Média {_sf('E1 Torq ft lbs_ala', 'mean', '{:.0f}')} | P95 {_sf('E1 Torq ft lbs_ala', 'p95', '{:.0f}')} | Máx {_sf('E1 Torq ft lbs_ala', 'max', '{:.0f}')} ({_margem_f('E1 Torq ft lbs_ala', l_tq_red, 'lb.ft')}) | Std {_sf('E1 Torq ft lbs_ala', 'std', '{:.0f}')}
-- Temperatura T5 / ITT (ºC):
-  * Líder: Média {_sf('E1 ITT_lider', 'mean', '{:.0f}')} | P95 {_sf('E1 ITT_lider', 'p95', '{:.0f}')} | Máx {_sf('E1 ITT_lider', 'max', '{:.0f}')} ({_margem_f('E1 ITT_lider', l_itt_red, 'ºC')}) | Std {_sf('E1 ITT_lider', 'std', '{:.1f}')}
-  * Ala:   Média {_sf('E1 ITT_ala', 'mean', '{:.0f}')} | P95 {_sf('E1 ITT_ala', 'p95', '{:.0f}')} | Máx {_sf('E1 ITT_ala', 'max', '{:.0f}')} ({_margem_f('E1 ITT_ala', l_itt_red, 'ºC')}) | Std {_sf('E1 ITT_ala', 'std', '{:.1f}')}
-- Gerador de Gás Ng (%):
-  * Líder: Média {_sf('E1 NG_lider', 'mean', '{:.1f}')} | P95 {_sf('E1 NG_lider', 'p95', '{:.1f}')} | Máx {_sf('E1 NG_lider', 'max', '{:.1f}')} ({_margem_f('E1 NG_lider', l_ng_red, '%')}) | Std {_sf('E1 NG_lider', 'std', '{:.2f}')}
-  * Ala:   Média {_sf('E1 NG_ala', 'mean', '{:.1f}')} | P95 {_sf('E1 NG_ala', 'p95', '{:.1f}')} | Máx {_sf('E1 NG_ala', 'max', '{:.1f}')} ({_margem_f('E1 NG_ala', l_ng_red, '%')}) | Std {_sf('E1 NG_ala', 'std', '{:.2f}')}
-- Rotação Hélice Nh (%):
-  * Líder: Média {_sf('E1 NP %_lider', 'mean', '{:.1f}')} | Máx {_sf('E1 NP %_lider', 'max', '{:.1f}')} ({_margem_f('E1 NP %_lider', l_nh_red, '%')})
-  * Ala:   Média {_sf('E1 NP %_ala', 'mean', '{:.1f}')} | Máx {_sf('E1 NP %_ala', 'max', '{:.1f}')} ({_margem_f('E1 NP %_ala', l_nh_red, '%')})
-- Temperatura do Óleo - OilT em regime Ng > 50% (ºC):
-  * Líder: Média {_sf('E1 OilT_Celsius_lider', 'mean', '{:.0f}', df_on_l)} | P95 {_sf('E1 OilT_Celsius_lider', 'p95', '{:.0f}', df_on_l)} | Máx {_sf('E1 OilT_Celsius_lider', 'max', '{:.0f}', df_on_l)} | Std {_sf('E1 OilT_Celsius_lider', 'std', '{:.1f}', df_on_l)}
-  * Ala:   Média {_sf('E1 OilT_Celsius_ala', 'mean', '{:.0f}', df_on_a)} | P95 {_sf('E1 OilT_Celsius_ala', 'p95', '{:.0f}', df_on_a)} | Máx {_sf('E1 OilT_Celsius_ala', 'max', '{:.0f}', df_on_a)} | Std {_sf('E1 OilT_Celsius_ala', 'std', '{:.1f}', df_on_a)}
+[TABELA 3 — MOTORES]
+{tab_f3}
+Margens Líder: Torque {_margem_f('E1 Torq ft lbs_lider', l_tq_red, 'lb.ft')} | T5 {_margem_f('E1 ITT_lider', l_itt_red, 'ºC')} | Ng {_margem_f('E1 NG_lider', l_ng_red, '%')} | Nh {_margem_f('E1 NP %_lider', l_nh_red, '%')}
+Margens Ala:   Torque {_margem_f('E1 Torq ft lbs_ala', l_tq_red, 'lb.ft')} | T5 {_margem_f('E1 ITT_ala', l_itt_red, 'ºC')} | Ng {_margem_f('E1 NG_ala', l_ng_red, '%')} | Nh {_margem_f('E1 NP %_ala', l_nh_red, '%')}
 
-=== 4. LIMITES DO PERFIL ({projeto_atual}) E EXCEDÊNCIAS PRÉ-AUDITADAS ===
-- Limites: Força G [{l_g_min}G a +{l_g_max}G] | Torque Red Line: {l_tq_red} lb.ft | T5/ITT Amarelo/Red: {l_itt_yel}/{l_itt_red} ºC | Ng Amarelo/Red: {l_ng_yel}/{l_ng_red}% | Nh Red Line: {l_nh_red}% | OilT Red Line: {l_oilt_red} ºC
-- Excedências detectadas automaticamente:
+[TABELA 4 — EXCEDÊNCIAS PRÉ-AUDITADAS]
 {txt_aud_form}
 
-=== DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
-- COPIE EXATAMENTE os títulos das seções (incluindo "VOO EM FORMATURA") e os valores pré-calculados da coluna "Diferença (Líder - Ala)" sem recalcular nem inverter sinais.
-- PROIBIDO INVENTAR CORRELAÇÕES NÃO MEDIDAS: Não afirme que o torque subiu X% "quando a separação ficou abaixo de 50 m", nem atribua o T5 médio maior do Ala a um diferencial vertical momentâneo (o Diferencial Vertical Absoluto é módulo e não indica qual aeronave voou mais alto; além disso, o Ala teve torque médio menor com T5 médio maior, caracterizando diferença intrínseca de margem térmica entre os dois motores).
-- COERÊNCIA DE LIMITES: Reporte TODAS as excedências pré-auditadas de Arco Amarelo e Linha Vermelha sem jamais contradizê-las. Não prescreva revisões de perfil ou ações de manutenção.
-- NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- Na abertura (SÍNTESE EXECUTIVA), entregue em 1 parágrafo denso e direto o veredito completo: disciplina de formação, qual aeronave absorveu maior carga propulsiva/oscilação de manete (Std), diferença térmica entre os motores e TODAS as excedências pré-auditadas.
-- Logo abaixo de cada tabela, escreva de 3 a 4 tópicos concisos iniciados por subtítulo temático real em negrito (nunca escreva literalmente "Título Técnico") com interpretação causal e quantificada.
-- Na Seção 4, apresente uma tabela de conformidade de limites seguida do parecer técnico conclusivo.
+=== REGRAS RÍGIDAS ===
+- PROIBIDO inventar correlações condicionais não medidas (ex.: não diga que o torque subiu X% quando a separação ficou <=50 m).
+- O Diferencial Vertical Absoluto é módulo (não indica quem voou mais alto); se o Ala teve menor torque médio com maior T5 médio, interprete como diferença de margem térmica intrínseca entre os dois motores.
+- Reporte TODAS as excedências de Arco Amarelo e Linha Vermelha sem jamais contradizê-las e sem prescrever manutenção ou revisões.
+- Retorne EXCLUSIVAMENTE estas 5 tags preenchidas (1 parágrafo denso em [[SINTESE]] e 3 tópicos curtos `* **Rótulo Real:** ...` em cada [[SEC1]]..[[SEC4]]):
 
-# ANÁLISE TÉCNICA DETALHADA DE VOO EM FORMATURA
+[[SINTESE]]
+[[SEC1]]
+[[SEC2]]
+[[SEC3]]
+[[SEC4]]
+"""
+                                    resp_form_raw = gerar_texto_ia(prompt_form)
+                                    sec_f = extrair_secoes_ia(resp_form_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4"], fallbacks={
+                                        "SINTESE": f"Missão sincronizada por {dur_sync} entre {arq_lider} (Líder) e {arq_ala} (Ala), com separação horizontal média de {_sf('Distancia_m', 'mean', '{:.1f}')} m e auditoria de limites consolidada abaixo.",
+                                        "SEC4": "* **Auditoria Consolidada:** Todas as excedências e margens operacionais de Líder e Ala constam na tabela acima."
+                                    })
+                                    texto_ia_form = f"""# ANÁLISE TÉCNICA DETALHADA DE VOO EM FORMATURA
 ## SÍNTESE EXECUTIVA DA FORMATURA
+{sec_f['SINTESE']}
+
 ## 1. GEOMETRIA TÁTICA, SEPARAÇÃO E ESTABILIDADE DE POSIÇÃO
-| Métrica de Formação | Valor Registrado |
-| :--- | :--- |
-| Separação Horizontal (Mín / Média / Mediana / P90 / Máx) | ... |
-| Distribuição de Proximidade (<=50m / 50–150m / >150m) | ... |
-| Diferencial Vertical Absoluto (Médio / Máximo) | ... |
+{tab_f1}
+
+{sec_f['SEC1']}
 
 ## 2. DINÂMICA DE VOO E SINCRONISMO DE MANOBRAS (LÍDER VS ALA)
-| Parâmetro | Líder | Ala | Diferença (Líder - Ala) |
-| :--- | :--- | :--- | :--- |
-| Altitude MSL Média / Máx (ft) | ... | ... | ... |
-| Velocidade IAS Média / Máx (kt) | ... | ... | ... |
-| Força G Mín / Máx (G) | ... | ... | ... |
-| Pitch Mín / Máx (º) | ... | ... | ... |
-| Roll Mín / Máx (º) | ... | ... | ... |
+{tab_f2}
+
+{sec_f['SEC2']}
 
 ## 3. PERFORMANCE DOS MOTORES E MODULAÇÃO DE POTÊNCIA (TORQUE, T5/ITT, NG, NH E OILT)
-| Parâmetro | Aeronave | Média | P95 | Máximo | Oscilação (Std) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Torque (lb.ft) | Líder | ... | ... | ... | ... |
-| Torque (lb.ft) | Ala | ... | ... | ... | ... |
-| Temperatura T5 / ITT (ºC) | Líder | ... | ... | ... | ... |
-| Temperatura T5 / ITT (ºC) | Ala | ... | ... | ... | ... |
-| Gerador de Gás Ng (%) | Líder | ... | ... | ... | ... |
-| Gerador de Gás Ng (%) | Ala | ... | ... | ... | ... |
-| Rotação da Hélice Nh (%) | Líder | ... | - | ... | - |
-| Rotação da Hélice Nh (%) | Ala | ... | - | ... | - |
-| Temp. Óleo - OilT (ºC) | Líder | ... | ... | ... | ... |
-| Temp. Óleo - OilT (ºC) | Ala | ... | ... | ... | ... |
+{tab_f3}
+
+{sec_f['SEC3']}
 
 ## 4. SÍNTESE COMPARATIVA DE DESEMPENHO E CONFORMIDADE DE LIMITES
-| Limite Operacional | Referência ({projeto_atual}) | Líder (Pico) | Ala (Pico) | Conformidade |
-| :--- | :--- | :--- | :--- | :--- |
-| Força G | {l_g_min}G a +{l_g_max}G | ... | ... | ... |
-| Torque Red Line | {l_tq_red} lb.ft | ... | ... | ... |
-| T5 / ITT Amarelo / Red | {l_itt_yel} / {l_itt_red} ºC | ... | ... | ... |
-| Ng Amarelo / Red | {l_ng_yel} / {l_ng_red}% | ... | ... | ... |
-| Nh Red Line | {l_nh_red}% | ... | ... | ... |
-| OilT Red Line (Regime) | {l_oilt_red} ºC | ... | ... | ... |
-"""
-                                    texto_ia_form = gerar_texto_ia(prompt_form)
-                                    texto_ia_form = re.sub(r'(?m)^#\s+.*$', '# ANÁLISE TÉCNICA DETALHADA DE VOO EM FORMATURA', texto_ia_form, count=1)
+{tab_f4}
+
+{sec_f['SEC4']}"""
                                     st.session_state.obs_comparativo = texto_ia_form
                                     st.session_state["_sync_form_ia"] = True
                                     mod_usado = st.session_state.get("ultimo_modelo_ia", "IA")
@@ -3054,8 +3125,19 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
             nome_arqA = arquivos_up[0].name
             nome_arqB = arquivos_up[1].name
 
+            # Pré-seleciona automaticamente o voo mais antigo como Voo A (Baseline) e o mais recente como Voo B
+            idx_default_a = 0
+            try:
+                _d0 = processar_dados(arquivos_up[0].getvalue(), e_pistao=e_pistao)
+                _d1 = processar_dados(arquivos_up[1].getvalue(), e_pistao=e_pistao)
+                if not _d0.empty and not _d1.empty and pd.notna(_d0['Datetime'].iloc[0]) and pd.notna(_d1['Datetime'].iloc[0]):
+                    if _d1['Datetime'].iloc[0] < _d0['Datetime'].iloc[0]:
+                        idx_default_a = 1
+            except Exception:
+                pass
+
             colA, colB = st.columns(2)
-            with colA: arq_A = st.selectbox("Voo A (Baseline / Referência):", [nome_arqA, nome_arqB], index=0)
+            with colA: arq_A = st.selectbox("Voo A (Baseline / Referência):", [nome_arqA, nome_arqB], index=idx_default_a)
             with colB:
                 idx_padrao_b = 1 if arq_A == nome_arqA else 0
                 arq_B = st.selectbox("Voo B (Recente / Inspecionado):", [nome_arqA, nome_arqB], index=idx_padrao_b)
@@ -3302,217 +3384,243 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
                                 )
                                 txt_aud_trend = "\n".join(aud_trend) if aud_trend else "- Nenhuma excedência de Arco Amarelo ou Linha Vermelha detectada em Voo A ou Voo B."
 
+                                def _fv(v, fmt="{:.1f}", suf=""):
+                                    return f"{fmt.format(v)}{suf}" if pd.notna(v) else "N/D"
+
+                                def _dv(vA, vB, fmt="{:+.1f}", suf=""):
+                                    if pd.isna(vA) or pd.isna(vB): return "N/D"
+                                    d = vB - vA
+                                    pct = f" ({(d / vA) * 100:+.2f}%)" if vA != 0 else ""
+                                    return f"{fmt.format(d)}{suf}{pct}"
+
+                                def _st_tr(vA, vB, red_v, yel_v=None, min_v=None):
+                                    st_l = []
+                                    for nm, v in [("Voo A", vA), ("Voo B", vB)]:
+                                        if pd.isna(v): continue
+                                        if red_v is not None and v > red_v: st_l.append(f"{nm}: Excedido")
+                                        elif min_v is not None and v < min_v: st_l.append(f"{nm}: Abaixo Mín.")
+                                        elif yel_v is not None and v > yel_v: st_l.append(f"{nm}: Arco Amarelo")
+                                    return " | ".join(st_l) if st_l else "Dentro do limite"
+
+                                tab_tr1 = f"""| Parâmetro | Voo A | Voo B | Delta (B - A) |
+| :--- | :--- | :--- | :--- |
+| Altitude MSL Média (ft) | {_fv(_m(dfA_v, 'AltMSL', 'mean'), '{:.0f}')} | {_fv(_m(dfB_v, 'AltMSL', 'mean'), '{:.0f}')} | {_dv(_m(dfA_v, 'AltMSL', 'mean'), _m(dfB_v, 'AltMSL', 'mean'), '{:+.0f}', ' ft')} |
+| Altitude MSL Máxima (ft) | {_fv(_m(dfA_v, 'AltMSL', 'max'), '{:.0f}')} | {_fv(_m(dfB_v, 'AltMSL', 'max'), '{:.0f}')} | {_dv(_m(dfA_v, 'AltMSL', 'max'), _m(dfB_v, 'AltMSL', 'max'), '{:+.0f}', ' ft')} |
+| Velocidade IAS Média (kt) | {_fv(_m(dfA_v, 'IAS', 'mean'), '{:.1f}')} | {_fv(_m(dfB_v, 'IAS', 'mean'), '{:.1f}')} | {_dv(_m(dfA_v, 'IAS', 'mean'), _m(dfB_v, 'IAS', 'mean'), '{:+.1f}', ' kt')} |
+| Velocidade IAS Máxima (kt) | {_fv(_m(dfA_v, 'IAS', 'max'), '{:.1f}')} | {_fv(_m(dfB_v, 'IAS', 'max'), '{:.1f}')} | {_dv(_m(dfA_v, 'IAS', 'max'), _m(dfB_v, 'IAS', 'max'), '{:+.1f}', ' kt')} |
+| Força G Mínima / Máxima (G) | {_fv(_m(dfA_v, 'NormAc', 'min'), '{:.2f}')} / {_fv(_m(dfA_v, 'NormAc', 'max'), '{:.2f}')} | {_fv(_m(dfB_v, 'NormAc', 'min'), '{:.2f}')} / {_fv(_m(dfB_v, 'NormAc', 'max'), '{:.2f}')} | {_dv(_m(dfA_v, 'NormAc', 'max'), _m(dfB_v, 'NormAc', 'max'), '{:+.2f}', ' G (Máx)')} |"""
+
                                 if e_pistao:
-                                    linhas_cils_tr = []
+                                    spA_mx, spB_mx = _m(dfA_v, 'E1 EGT_Spread', 'max'), _m(dfB_v, 'E1 EGT_Spread', 'max')
+                                    chtA_m, chtB_m = _m(dfA_v, 'E1 CHT_Max', 'mean'), _m(dfB_v, 'E1 CHT_Max', 'mean')
+                                    if (pd.notna(spB_mx) and spB_mx > 300) or (pd.notna(chtA_m) and pd.notna(chtB_m) and (chtB_m - chtA_m) >= 35):
+                                        classif_p_tr = "DESVIO CRÍTICO / ANOMALIA TÉRMICA"
+                                    elif pd.notna(chtA_m) and pd.notna(chtB_m) and (chtB_m - chtA_m) >= 15:
+                                        classif_p_tr = "DESVIO LEVE"
+                                    else:
+                                        classif_p_tr = "ESTÁVEL (SEM DEGRADAÇÃO TÉRMICA DOS 6 CILINDROS)"
+
+                                    tab_tr2_p = f"""| Parâmetro | Voo | Média | P95 | Máximo | Oscilação (Std) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Rotação do Motor - RPM | Voo A | {_fv(_m(dfA_v, 'E1 RPM', 'mean'), '{:.0f}')} | {_fv(_m(dfA_v, 'E1 RPM', 'p95'), '{:.0f}')} | {_fv(_m(dfA, 'E1 RPM', 'max'), '{:.0f}')} | {_fv(_m(dfA_v, 'E1 RPM', 'std'), '{:.0f}')} |
+| Rotação do Motor - RPM | Voo B | {_fv(_m(dfB_v, 'E1 RPM', 'mean'), '{:.0f}')} | {_fv(_m(dfB_v, 'E1 RPM', 'p95'), '{:.0f}')} | {_fv(_m(dfB, 'E1 RPM', 'max'), '{:.0f}')} | {_fv(_m(dfB_v, 'E1 RPM', 'std'), '{:.0f}')} |
+| Admissão - MAP (inHg) | Voo A | {_fv(_m(dfA_v, 'E1 MAP', 'mean'), '{:.1f}')} | {_fv(_m(dfA_v, 'E1 MAP', 'p95'), '{:.1f}')} | {_fv(_m(dfA, 'E1 MAP', 'max'), '{:.1f}')} | {_fv(_m(dfA_v, 'E1 MAP', 'std'), '{:.1f}')} |
+| Admissão - MAP (inHg) | Voo B | {_fv(_m(dfB_v, 'E1 MAP', 'mean'), '{:.1f}')} | {_fv(_m(dfB_v, 'E1 MAP', 'p95'), '{:.1f}')} | {_fv(_m(dfB, 'E1 MAP', 'max'), '{:.1f}')} | {_fv(_m(dfB_v, 'E1 MAP', 'std'), '{:.1f}')} |
+| CHT Máximo 6 Cilindros (ºF) | Voo A | {_fv(chtA_m, '{:.0f}')} | {_fv(_m(dfA_v, 'E1 CHT_Max', 'p95'), '{:.0f}')} | {_fv(_m(dfA_m, 'E1 CHT_Max', 'max'), '{:.0f}')} | {_fv(_m(dfA_v, 'E1 CHT_Max', 'std'), '{:.1f}')} |
+| CHT Máximo 6 Cilindros (ºF) | Voo B | {_fv(chtB_m, '{:.0f}')} | {_fv(_m(dfB_v, 'E1 CHT_Max', 'p95'), '{:.0f}')} | {_fv(_m(dfB_m, 'E1 CHT_Max', 'max'), '{:.0f}')} | {_fv(_m(dfB_v, 'E1 CHT_Max', 'std'), '{:.1f}')} |
+| EGT Máximo / Spread Máx (ºF) | Voo A | {_fv(_m(dfA_v, 'E1 EGT_Max', 'mean'), '{:.0f}')} | - | {_fv(_m(dfA_m, 'E1 EGT_Max', 'max'), '{:.0f}')} / {_fv(spA_mx, '{:.0f}')} | - |
+| EGT Máximo / Spread Máx (ºF) | Voo B | {_fv(_m(dfB_v, 'E1 EGT_Max', 'mean'), '{:.0f}')} | - | {_fv(_m(dfB_m, 'E1 EGT_Max', 'max'), '{:.0f}')} / {_fv(spB_mx, '{:.0f}')} | - |"""
+
+                                    linhas_c_p = [
+                                        "| Cilindro (Banco) | EGT Méd A / B (ºF) | Delta EGT | CHT Méd A / B (ºF) | Delta CHT |",
+                                        "| :--- | :--- | :--- | :--- | :--- |"
+                                    ]
                                     for c_tr in range(1, 7):
-                                        linhas_cils_tr.append(_cmp(f"Cilindro {c_tr} — EGT Média", f"E1 EGT{c_tr}", "mean", "{:.1f}", " ºF"))
-                                        linhas_cils_tr.append(_cmp(f"Cilindro {c_tr} — EGT Máxima", f"E1 EGT{c_tr}", "max", "{:.1f}", " ºF"))
-                                        linhas_cils_tr.append(_cmp(f"Cilindro {c_tr} — CHT Média", f"E1 CHT{c_tr}", "mean", "{:.1f}", " ºF"))
-                                        linhas_cils_tr.append(_cmp(f"Cilindro {c_tr} — CHT Máxima", f"E1 CHT{c_tr}", "max", "{:.1f}", " ºF"))
-                                    txt_cils_tr = "\n".join(linhas_cils_tr)
+                                        ea, eb = _m(dfA_v, f"E1 EGT{c_tr}", "mean"), _m(dfB_v, f"E1 EGT{c_tr}", "mean")
+                                        ca, cb = _m(dfA_v, f"E1 CHT{c_tr}", "mean"), _m(dfB_v, f"E1 CHT{c_tr}", "mean")
+                                        b_lbl = "Esq." if c_tr % 2 == 0 else "Dir."
+                                        linhas_c_p.append(f"| Cilindro {c_tr} ({b_lbl}) | {_fv(ea, '{:.0f}')} / {_fv(eb, '{:.0f}')} | {_dv(ea, eb, '{:+.0f}')} | {_fv(ca, '{:.0f}')} / {_fv(cb, '{:.0f}')} | {_dv(ca, cb, '{:+.0f}')} |")
+                                    tab_tr2_cils = "\n".join(linhas_c_p)
+
+                                    tab_tr3_p = f"""| Parâmetro | Voo | Mínimo | Média | Máximo |
+| :--- | :--- | :--- | :--- | :--- |
+| Temperatura do Óleo - OilT (ºF) | Voo A | - | {_fv(_m(dfA_m, 'E1 OilT', 'mean'), '{:.1f}')} | {_fv(_m(dfA_m, 'E1 OilT', 'max'), '{:.0f}')} |
+| Temperatura do Óleo - OilT (ºF) | Voo B | - | {_fv(_m(dfB_m, 'E1 OilT', 'mean'), '{:.1f}')} | {_fv(_m(dfB_m, 'E1 OilT', 'max'), '{:.0f}')} |
+| Pressão do Óleo - OilP (PSI) | Voo A | {_fv(_m(dfA_m, 'E1 OilP', 'min'), '{:.0f}')} | {_fv(_m(dfA_m, 'E1 OilP', 'mean'), '{:.1f}')} | {_fv(_m(dfA_m, 'E1 OilP', 'max'), '{:.0f}')} |
+| Pressão do Óleo - OilP (PSI) | Voo B | {_fv(_m(dfB_m, 'E1 OilP', 'min'), '{:.0f}')} | {_fv(_m(dfB_m, 'E1 OilP', 'mean'), '{:.1f}')} | {_fv(_m(dfB_m, 'E1 OilP', 'max'), '{:.0f}')} |"""
 
                                     prompt_trend = f"""
-Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO DE MOTOR A PISTÃO) comparando o Voo A (Baseline) com o Voo B (Avaliado) da aeronave {projeto_atual} (Lycoming IO-540 — 6 Cilindros).
+As tabelas técnicas do Trend Monitoring da aeronave a pistão {projeto_atual} (Voo A: {arq_A} vs. Voo B: {arq_B}) já estão montadas abaixo e serão inseridas automaticamente pelo sistema.
+Escreva EXCLUSIVAMENTE a interpretação técnica de engenharia dentro das 5 tags abaixo. NÃO gere tabelas Markdown (`|...|`) e NÃO crie títulos `#`.
 
-=== 1. CONTEXTO E EQUIVALÊNCIA DOS PERFIS DE VOO ===
-- Voo A (Referência): {arq_A} | Duração em voo: {durA}
-- Voo B (Avaliado): {arq_B} | Duração em voo: {durB}
-{_cmp('Altitude Média em Voo (AltMSL)', 'AltMSL', 'mean', '{:.0f}', ' ft')}
-{_cmp('Altitude Máxima (Teto)', 'AltMSL', 'max', '{:.0f}', ' ft')}
-{_cmp('Velocidade Média (IAS)', 'IAS', 'mean', '{:.1f}', ' kt')}
-{_cmp('Velocidade Máxima (IAS)', 'IAS', 'max', '{:.1f}', ' kt')}
-{_cmp('Força G Máxima (+)', 'NormAc', 'max', '{:.2f}', ' G')}
-{_cmp('Força G Mínima (-)', 'NormAc', 'min', '{:.2f}', ' G')}
-
-=== 2. ESTATÍSTICA DO MOTOR LYCOMING IO-540 E DOS 6 CILINDROS ===
-{_cmp('RPM Média', 'E1 RPM', 'mean', '{:.0f}', ' RPM')}
-{_cmp('RPM P95', 'E1 RPM', 'p95', '{:.0f}', ' RPM')}
-{_cmp('RPM Máxima', 'E1 RPM', 'max', '{:.0f}', ' RPM', dfA, dfB)}
-{_cmp('RPM Oscilação (Std)', 'E1 RPM', 'std', '{:.0f}', ' RPM')}
-{_cmp('MAP Média', 'E1 MAP', 'mean', '{:.1f}', ' inHg')}
-{_cmp('MAP P95', 'E1 MAP', 'p95', '{:.1f}', ' inHg')}
-{_cmp('MAP Máxima', 'E1 MAP', 'max', '{:.1f}', ' inHg', dfA, dfB)}
-{_cmp('CHT Máx Global Média', 'E1 CHT_Max', 'mean', '{:.1f}', ' ºF')}
-{_cmp('CHT Máx Global Pico', 'E1 CHT_Max', 'max', '{:.1f}', ' ºF', dfA_m, dfB_m)}
-{_cmp('EGT Máx Global Média', 'E1 EGT_Max', 'mean', '{:.1f}', ' ºF')}
-{_cmp('EGT Máx Global Pico', 'E1 EGT_Max', 'max', '{:.1f}', ' ºF', dfA_m, dfB_m)}
-{_cmp('Spread EGT Médio', 'E1 EGT_Spread', 'mean', '{:.1f}', ' ºF')}
-{_cmp('Spread EGT Máximo', 'E1 EGT_Spread', 'max', '{:.1f}', ' ºF')}
-{_cmp('Pressão Combustível Média', 'E1 FPres', 'mean', '{:.1f}', ' PSI')}
-- Evolução Individual dos 6 Cilindros:
-{txt_cils_tr}
-
-=== 3. LUBRIFICAÇÃO E ELÉTRICA (EM REGIME RPM > 500) ===
-{_cmp('Temp. Óleo Média', 'E1 OilT', 'mean', '{:.1f}', ' ºF', dfA_m, dfB_m)}
-{_cmp('Temp. Óleo Máxima', 'E1 OilT', 'max', '{:.0f}', ' ºF', dfA_m, dfB_m)}
-{_cmp('Pressão Óleo Mínima', 'E1 OilP', 'min', '{:.0f}', ' PSI', dfA_m, dfB_m)}
-{_cmp('Pressão Óleo Média', 'E1 OilP', 'mean', '{:.1f}', ' PSI', dfA_m, dfB_m)}
-{_cmp('Pressão Óleo Máxima', 'E1 OilP', 'max', '{:.0f}', ' PSI', dfA_m, dfB_m)}
-{_cmp('Tensão Barramento Mínima', 'bus1volts', 'min', '{:.1f}', ' V', dfA_m, dfB_m)}
-
-=== 4. LIMITES DO PERFIL ({projeto_atual}) E EXCEDÊNCIAS PRÉ-AUDITADAS ===
-- Limites: RPM Red {l_rpm_red} | MAP Red {l_map_red} inHg | CHT Amarelo/Red {l_cht_yel}/{l_cht_red} ºF | OilT Red {l_oilt_red} ºF | OilP {l_oilp_min}–{l_oilp_red} PSI | Bus Mín {l_volt_min} V
-- Excedências detectadas automaticamente:
+CLASSIFICAÇÃO PRÉ-AUDITADA (OBRIGATÓRIA): {classif_p_tr}
+EXCEDÊNCIAS PRÉ-AUDITADAS:
 {txt_aud_trend}
 
-=== DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
-- NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- Inicie com a SÍNTESE EXECUTIVA DA TENDÊNCIA dando veredito imediato (ESTÁVEL / DESVIO LEVE / DEGRADAÇÃO ACENTUADA), evolução do equilíbrio dos 6 cilindros (Spread EGT) e eventuais excedências.
-- Abaixo de cada tabela, escreva de 3 a 4 tópicos concisos iniciados por subtítulo temático real em negrito (nunca escreva literalmente "Título Técnico") com interpretação causal direta, comparando bancos (Esquerdo: 2-4-6 vs Direito: 1-3-5) e quantificando deltas e margens.
+[TABELA 1 — PERFIL]
+{tab_tr1}
+[TABELA 2 — MOTOR E 6 CILINDROS]
+{tab_tr2_p}
+{tab_tr2_cils}
+[TABELA 3 — LUBRIFICAÇÃO]
+{tab_tr3_p}
 
-# ESTUDO DETALHADO DE PERFORMANCE E DEGRADAÇÃO — T-25M (TREND MONITORING)
+Retorne EXCLUSIVAMENTE estas 5 tags preenchidas (1 parágrafo em [[SINTESE]] e 2 a 3 tópicos `* **Rótulo Real:** ...` em [[SEC1]]..[[SEC4]]):
+
+[[SINTESE]]
+[[SEC1]]
+[[SEC2]]
+[[SEC3]]
+[[SEC4]]
+"""
+                                    resp_tr_raw = gerar_texto_ia(prompt_trend)
+                                    sec_tr = extrair_secoes_ia(resp_tr_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4"])
+                                    texto_ia_trend = f"""# ESTUDO DETALHADO DE PERFORMANCE E DEGRADAÇÃO — T-25M (TREND MONITORING)
 ## SÍNTESE EXECUTIVA DA TENDÊNCIA
+**Classificação Pré-Auditada:** {classif_p_tr}.
+
+{sec_tr['SINTESE']}
+
 ## 1. EQUIVALÊNCIA DE MISSÃO E PERFIL DE VOO
-| Parâmetro | Voo A | Voo B | Delta (B - A) |
-| :--- | :--- | :--- | :--- |
-| Altitude MSL Média / Máxima (ft) | ... | ... | ... |
-| Velocidade IAS Média / Máxima (kt) | ... | ... | ... |
-| Força G Mínima / Máxima (G) | ... | ... | ... |
+{tab_tr1}
+
+{sec_tr['SEC1']}
 
 ## 2. PERFORMANCE COMPARADA DO MOTOR E EQUILÍBRIO DOS 6 CILINDROS
-| Parâmetro | Voo | Média | P95 | Máximo | Oscilação (Std) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Rotação do Motor - RPM | Voo A | ... | ... | ... | ... |
-| Rotação do Motor - RPM | Voo B | ... | ... | ... | ... |
-| Admissão - MAP (inHg) | Voo A | ... | ... | ... | - |
-| Admissão - MAP (inHg) | Voo B | ... | ... | ... | - |
-| CHT Máximo 6 Cilindros (ºF) | Voo A | ... | - | ... | - |
-| CHT Máximo 6 Cilindros (ºF) | Voo B | ... | - | ... | - |
-| EGT Máximo / Spread Máx (ºF) | Voo A | ... | - | ... | - |
-| EGT Máximo / Spread Máx (ºF) | Voo B | ... | - | ... | - |
+{tab_tr2_p}
 
-| Cilindro | EGT Méd A / B (ºF) | Delta EGT Méd | CHT Méd A / B (ºF) | Delta CHT Méd | Tendência |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Cilindro 1 | ... | ... | ... | ... | ... |
-| Cilindro 2 | ... | ... | ... | ... | ... |
-| Cilindro 3 | ... | ... | ... | ... | ... |
-| Cilindro 4 | ... | ... | ... | ... | ... |
-| Cilindro 5 | ... | ... | ... | ... | ... |
-| Cilindro 6 | ... | ... | ... | ... | ... |
+{tab_tr2_cils}
+
+{sec_tr['SEC2']}
 
 ## 3. LUBRIFICAÇÃO E SISTEMA ELÉTRICO (EM REGIME)
-| Parâmetro | Voo | Mínimo | Média | Máximo |
-| :--- | :--- | :--- | :--- | :--- |
-| Temperatura do Óleo - OilT (ºF) | Voo A | - | ... | ... |
-| Temperatura do Óleo - OilT (ºF) | Voo B | - | ... | ... |
-| Pressão do Óleo - OilP (PSI) | Voo A | ... | ... | ... |
-| Pressão do Óleo - OilP (PSI) | Voo B | ... | ... | ... |
+{tab_tr3_p}
+
+{sec_tr['SEC3']}
 
 ## 4. CONFORMIDADE DE LIMITES E CLASSIFICAÇÃO FINAL DA TENDÊNCIA
-"""
+{sec_tr['SEC4']}"""
                                 else:
+                                    # Tabela 2: Iso-Torque determinística
+                                    if 'E1 Torq ft lbs' in dfA_v.columns and 'E1 Torq ft lbs' in dfB_v.columns and "Banda de Referência" in bloco_isotorque:
+                                        tab_tr2 = f"""| Indicador (Iso-Torque: {low_tq:.0f}–{high_tq:.0f} lb.ft) | Voo A | Voo B | Delta (B - A) |
+| :--- | :--- | :--- | :--- |
+| Torque Médio na Banda (lb.ft) | {_fv(tqA_iso, '{:.0f}')} | {_fv(tqB_iso, '{:.0f}')} | {_dv(tqA_iso, tqB_iso, '{:+.0f}', ' lb.ft')} |
+| T5 / ITT Média para o Mesmo Torque (ºC) | {_fv(ittA_iso, '{:.1f}')} | {_fv(ittB_iso, '{:.1f}')} | {_dv(ittA_iso, ittB_iso, '{:+.1f}', ' ºC')} |
+| Ng Média para o Mesmo Torque (%) | {_fv(ngA_iso, '{:.2f}')} | {_fv(ngB_iso, '{:.2f}')} | {_dv(ngA_iso, ngB_iso, '{:+.2f}', '%')} |
+| Altitude Média na Banda (ft) | {_fv(altA_iso, '{:.0f}')} | {_fv(altB_iso, '{:.0f}')} | {_dv(altA_iso, altB_iso, '{:+.0f}', ' ft')} |
+| Velocidade IAS Média na Banda (kt) | {_fv(_m(isoA, 'IAS', 'mean'), '{:.1f}')} | {_fv(_m(isoB, 'IAS', 'mean'), '{:.1f}')} | {_dv(_m(isoA, 'IAS', 'mean'), _m(isoB, 'IAS', 'mean'), '{:+.1f}', ' kt')} |
+| Índice Térmico (ºC por 1000 lb.ft) | {_fv(raz_itt_A, '{:.1f}')} | {_fv(raz_itt_B, '{:.1f}')} | {_dv(raz_itt_A, raz_itt_B, '{:+.1f}')} |
+| Índice de Compressor (% Ng por 1000 lb.ft) | {_fv(raz_ng_A, '{:.2f}')} | {_fv(raz_ng_B, '{:.2f}')} | {_dv(raz_ng_A, raz_ng_B, '{:+.2f}')} |"""
+                                    else:
+                                        tab_tr2 = "| Indicador (Iso-Torque) | Status |\n| :--- | :--- |\n| Banda de Iso-Torque | Dados insuficientes para comparação normalizada na mesma faixa de carga. |"
+
+                                    # Tabela 3: SEMPRE 6 colunas exatas
+                                    tab_tr3 = f"""| Parâmetro | Voo | Média | P95 | Máximo | Oscilação (Std) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Torque (lb.ft) | Voo A | {_fv(_m(dfA_v, 'E1 Torq ft lbs', 'mean'), '{:.0f}')} | {_fv(_m(dfA_v, 'E1 Torq ft lbs', 'p95'), '{:.0f}')} | {_fv(_m(dfA, 'E1 Torq ft lbs', 'max'), '{:.0f}')} | {_fv(_m(dfA_v, 'E1 Torq ft lbs', 'std'), '{:.0f}')} |
+| Torque (lb.ft) | Voo B | {_fv(_m(dfB_v, 'E1 Torq ft lbs', 'mean'), '{:.0f}')} | {_fv(_m(dfB_v, 'E1 Torq ft lbs', 'p95'), '{:.0f}')} | {_fv(_m(dfB, 'E1 Torq ft lbs', 'max'), '{:.0f}')} | {_fv(_m(dfB_v, 'E1 Torq ft lbs', 'std'), '{:.0f}')} |
+| Temperatura T5 / ITT (ºC) | Voo A | {_fv(_m(dfA_v, 'E1 ITT', 'mean'), '{:.1f}')} | {_fv(_m(dfA_v, 'E1 ITT', 'p95'), '{:.1f}')} | {_fv(itt_max_A, '{:.0f}')} | {_fv(_m(dfA_v, 'E1 ITT', 'std'), '{:.1f}')} |
+| Temperatura T5 / ITT (ºC) | Voo B | {_fv(_m(dfB_v, 'E1 ITT', 'mean'), '{:.1f}')} | {_fv(_m(dfB_v, 'E1 ITT', 'p95'), '{:.1f}')} | {_fv(itt_max_B, '{:.0f}')} | {_fv(_m(dfB_v, 'E1 ITT', 'std'), '{:.1f}')} |
+| Gerador de Gás Ng (%) | Voo A | {_fv(_m(dfA_v, 'E1 NG', 'mean'), '{:.2f}')} | {_fv(_m(dfA_v, 'E1 NG', 'p95'), '{:.2f}')} | {_fv(ng_max_A, '{:.1f}')} | {_fv(_m(dfA_v, 'E1 NG', 'std'), '{:.2f}')} |
+| Gerador de Gás Ng (%) | Voo B | {_fv(_m(dfB_v, 'E1 NG', 'mean'), '{:.2f}')} | {_fv(_m(dfB_v, 'E1 NG', 'p95'), '{:.2f}')} | {_fv(ng_max_B, '{:.1f}')} | {_fv(_m(dfB_v, 'E1 NG', 'std'), '{:.2f}')} |
+| Rotação da Hélice Nh (%) | Voo A | {_fv(_m(dfA_v, 'E1 NP %', 'mean'), '{:.2f}')} | - | {_fv(_m(dfA, 'E1 NP %', 'max'), '{:.1f}')} | {_fv(_m(dfA_v, 'E1 NP %', 'std'), '{:.2f}')} |
+| Rotação da Hélice Nh (%) | Voo B | {_fv(_m(dfB_v, 'E1 NP %', 'mean'), '{:.2f}')} | - | {_fv(_m(dfB, 'E1 NP %', 'max'), '{:.1f}')} | {_fv(_m(dfB_v, 'E1 NP %', 'std'), '{:.2f}')} |"""
+
+                                    tab_tr4 = f"""| Parâmetro | Voo | Mínimo | Média | Máximo |
+| :--- | :--- | :--- | :--- | :--- |
+| Temperatura do Óleo - OilT (ºC) | Voo A | - | {_fv(_m(dfA_m, 'E1 OilT_Celsius', 'mean'), '{:.1f}')} | {_fv(_m(dfA_m, 'E1 OilT_Celsius', 'max'), '{:.1f}')} |
+| Temperatura do Óleo - OilT (ºC) | Voo B | - | {_fv(_m(dfB_m, 'E1 OilT_Celsius', 'mean'), '{:.1f}')} | {_fv(_m(dfB_m, 'E1 OilT_Celsius', 'max'), '{:.1f}')} |
+| Pressão do Óleo - OilP (PSI) | Voo A | {_fv(_m(dfA_m, 'E1 OilP', 'min'), '{:.0f}')} | {_fv(_m(dfA_m, 'E1 OilP', 'mean'), '{:.1f}')} | {_fv(_m(dfA_m, 'E1 OilP', 'max'), '{:.0f}')} |
+| Pressão do Óleo - OilP (PSI) | Voo B | {_fv(_m(dfB_m, 'E1 OilP', 'min'), '{:.0f}')} | {_fv(_m(dfB_m, 'E1 OilP', 'mean'), '{:.1f}')} | {_fv(_m(dfB_m, 'E1 OilP', 'max'), '{:.0f}')} |"""
+
+                                    tq_mx_a, tq_mx_b = _m(dfA, 'E1 Torq ft lbs', 'max'), _m(dfB, 'E1 Torq ft lbs', 'max')
+                                    nh_mx_a, nh_mx_b = _m(dfA, 'E1 NP %', 'max'), _m(dfB, 'E1 NP %', 'max')
+                                    ot_mx_a, ot_mx_b = _m(dfA_m, 'E1 OilT_Celsius', 'max'), _m(dfB_m, 'E1 OilT_Celsius', 'max')
+                                    op_mn_a, op_mn_b = _m(dfA_m, 'E1 OilP', 'min'), _m(dfB_m, 'E1 OilP', 'min')
+                                    op_mx_a, op_mx_b = _m(dfA_m, 'E1 OilP', 'max'), _m(dfB_m, 'E1 OilP', 'max')
+
+                                    tab_tr5 = f"""| Limite Operacional | Referência ({projeto_atual}) | Voo A | Voo B | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| Torque Red Line | {l_tq_red} lb.ft | {_fv(tq_mx_a, '{:.0f}')} lb.ft | {_fv(tq_mx_b, '{:.0f}')} lb.ft | {_st_tr(tq_mx_a, tq_mx_b, l_tq_red, l_tq_yel)} |
+| T5 / ITT Amarelo / Red | {l_itt_yel} / {l_itt_red} ºC | {_fv(itt_max_A, '{:.0f}')} ºC | {_fv(itt_max_B, '{:.0f}')} ºC | {_st_tr(itt_max_A, itt_max_B, l_itt_red, l_itt_yel)} |
+| Ng Amarelo / Red | {l_ng_yel} / {l_ng_red}% | {_fv(ng_max_A, '{:.1f}')}% | {_fv(ng_max_B, '{:.1f}')}% | {_st_tr(ng_max_A, ng_max_B, l_ng_red, l_ng_yel)} |
+| Nh Red Line | {l_nh_red}% | {_fv(nh_mx_a, '{:.1f}')}% | {_fv(nh_mx_b, '{:.1f}')}% | {_st_tr(nh_mx_a, nh_mx_b, l_nh_red, l_nh_yel)} |
+| OilT Red Line (Regime) | {l_oilt_red} ºC | {_fv(ot_mx_a, '{:.1f}')} ºC | {_fv(ot_mx_b, '{:.1f}')} ºC | {_st_tr(ot_mx_a, ot_mx_b, l_oilt_red)} |
+| OilP (Faixa Regime) | {l_oilp_min} a {l_oilp_red} PSI | {_fv(op_mn_a, '{:.0f}')}–{_fv(op_mx_a, '{:.0f}')} PSI | {_fv(op_mn_b, '{:.0f}')}–{_fv(op_mx_b, '{:.0f}')} PSI | {_st_tr(op_mx_a, op_mx_b, l_oilp_red, None, l_oilp_min)} |"""
+
+                                    veredito_lim_tr = "Nenhuma violação de limite operacional." if not aud_trend else f"{len(aud_trend)} excedência(s) operacional(is) pré-auditada(s) listada(s) abaixo."
+
                                     prompt_trend = f"""
-Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO DE TURBINA) comparando o Voo A (Baseline / Referência) com o Voo B (Recente / Avaliado) da MESMA aeronave ({projeto_atual}), usando EXCLUSIVAMENTE os sensores monitorados pelo painel.
+As 5 tabelas técnicas do Trend Monitoring ({projeto_atual}: Voo A = {arq_A} vs. Voo B = {arq_B}) já foram montadas em Python com 100% de precisão e serão inseridas automaticamente pelo sistema.
+Sua função é escrever EXCLUSIVAMENTE a interpretação técnica de engenharia dentro das 6 tags exatas abaixo. NÃO gere tabelas Markdown (`|...|`) e NÃO crie títulos `#`.
 
-=== 1. CONTEXTO E EQUIVALÊNCIA DOS PERFIS DE VOO ===
-- Voo A (Referência): {arq_A} | Duração em voo: {durA}
-- Voo B (Avaliado): {arq_B} | Duração em voo: {durB}
-{_cmp('Altitude Média em Voo (AltMSL)', 'AltMSL', 'mean', '{:.0f}', ' ft')}
-{_cmp('Altitude Máxima (Teto)', 'AltMSL', 'max', '{:.0f}', ' ft')}
-{_cmp('Velocidade Média (IAS)', 'IAS', 'mean', '{:.1f}', ' kt')}
-{_cmp('Velocidade Máxima (IAS)', 'IAS', 'max', '{:.1f}', ' kt')}
-{_cmp('Força G Máxima (+)', 'NormAc', 'max', '{:.2f}', ' G')}
-{_cmp('Força G Mínima (-)', 'NormAc', 'min', '{:.2f}', ' G')}
-
-=== 2. COMPARATIVO EM BANDA DE ISO-TORQUE (MESMA CARGA MECÂNICA) ===
-{bloco_isotorque}
-
-=== 3. ESTATÍSTICA COMPLETA DO GRUPO MOTOPROPULSOR (EM VOO) ===
-- TORQUE (lb.ft):
-{_cmp('Torque Médio', 'E1 Torq ft lbs', 'mean', '{:.0f}', ' lb.ft')}
-{_cmp('Torque P95', 'E1 Torq ft lbs', 'p95', '{:.0f}', ' lb.ft')}
-{_cmp('Torque Máximo', 'E1 Torq ft lbs', 'max', '{:.0f}', ' lb.ft', dfA, dfB)}
-{_cmp('Torque Oscilação (Std)', 'E1 Torq ft lbs', 'std', '{:.0f}', ' lb.ft')}
-- T5 / ITT (ºC):
-{_cmp('T5/ITT Média', 'E1 ITT', 'mean', '{:.1f}', ' ºC')}
-{_cmp('T5/ITT P95', 'E1 ITT', 'p95', '{:.1f}', ' ºC')}
-{_cmp('T5/ITT Máxima', 'E1 ITT', 'max', '{:.0f}', ' ºC', dfA, dfB)}
-{_cmp('T5/ITT Oscilação (Std)', 'E1 ITT', 'std', '{:.1f}', ' ºC')}
-- Margem Térmica até Red Line ({lim_itt:.0f} ºC): Voo A = {margem_itt_A} | Voo B = {margem_itt_B}
-- GERADOR DE GÁS Ng (%):
-{_cmp('Ng Média', 'E1 NG', 'mean', '{:.2f}', '%')}
-{_cmp('Ng P95', 'E1 NG', 'p95', '{:.2f}', '%')}
-{_cmp('Ng Máxima', 'E1 NG', 'max', '{:.1f}', '%', dfA, dfB)}
-{_cmp('Ng Oscilação (Std)', 'E1 NG', 'std', '{:.2f}', '%')}
-- Margem de Rotação até Red Line ({lim_ng:.1f}%): Voo A = {margem_ng_A} | Voo B = {margem_ng_B}
-- HÉLICE Nh (%):
-{_cmp('Nh Média', 'E1 NP %', 'mean', '{:.2f}', '%')}
-{_cmp('Nh Máxima', 'E1 NP %', 'max', '{:.1f}', '%', dfA, dfB)}
-{_cmp('Nh Oscilação (Std)', 'E1 NP %', 'std', '{:.2f}', '%')}
-- LUBRIFICAÇÃO (Ng > 50%):
-{_cmp('Temp. Óleo Média', 'E1 OilT_Celsius', 'mean', '{:.1f}', ' ºC', dfA_m, dfB_m)}
-{_cmp('Temp. Óleo Máxima', 'E1 OilT_Celsius', 'max', '{:.0f}', ' ºC', dfA_m, dfB_m)}
-{_cmp('Pressão Óleo Mínima', 'E1 OilP', 'min', '{:.0f}', ' PSI', dfA_m, dfB_m)}
-{_cmp('Pressão Óleo Média', 'E1 OilP', 'mean', '{:.1f}', ' PSI', dfA_m, dfB_m)}
-{_cmp('Pressão Óleo Máxima', 'E1 OilP', 'max', '{:.0f}', ' PSI', dfA_m, dfB_m)}
-
-=== 4. CLASSIFICAÇÃO PRÉ-AUDITADA DA TENDÊNCIA E EXCEDÊNCIAS ===
-- CLASSIFICAÇÃO OBRIGATÓRIA DE SAÚDE DO MOTOR (ISO-TORQUE): {classif_tendencia_iso}
-- JUSTIFICATIVA PRÉ-AUDITADA: {motivo_tendencia_iso}
-- Limites: Torque Red {l_tq_red} lb.ft | T5 Amarelo/Red {l_itt_yel}/{l_itt_red} ºC | Ng Amarelo/Red {l_ng_yel}/{l_ng_red}% | Nh Red {l_nh_red}% | OilT Red {l_oilt_red} ºC | OilP {l_oilp_min}–{l_oilp_red} PSI
-- Excedências detectadas automaticamente:
+=== VEREDITO PRÉ-AUDITADO (INVIOLÁVEL — JAMAIS CONTRADIZER) ===
+- SAÚDE TERMODINÂMICA DO MOTOR (ISO-TORQUE): {classif_tendencia_iso}
+- JUSTIFICATIVA FÍSICA: {motivo_tendencia_iso}
+- EXCEDÊNCIAS OPERACIONAIS:
 {txt_aud_trend}
 
-=== FATOS FÍSICOS E REGRAS DE AUDITORIA INVIOLÁVEIS ===
-- CLASSIFICAÇÃO TRAVADA: Use OBRIGATORIAMENTE a classificação acima (`{classif_tendencia_iso}`). Se houver excedência de limite (ex.: Nh > 100%) mas a banda de Iso-Torque estiver estável, declare explicitamente que o motor está **ESTÁVEL termodinamicamente (sem degradação)** e destaque à parte a **excedência operacional de Nh**. JAMAIS classifique aumento de Torque/T5/Ng do voo completo (causado por perfil de missão mais exigente) como "degradação termodinâmica".
-- SINAIS EXATOS: Copie os sinais (`+` ou `-`) exatamente como estão na tabela Iso-Torque (se Delta T5 = `+1.5 ºC (+0.23%)`, nunca inverta para `-0.23%`).
-- FÍSICA DO NG E DENSIDADE: Ar mais denso (altitude menor) REDUZ o Ng necessário para um mesmo torque; se Ng médio subiu no Voo B junto com Torque e IAS maiores, a causa é exclusivamente a MAIOR DEMANDA DE POTÊNCIA da missão — nunca escreva "necessidade de manter torque em ar mais denso". Se Ng caiu junto com Torque e IAS menores, a causa é MENOR DEMANDA DE POTÊNCIA — nunca atribua queda de Ng a "ar rarefeito".
-- FORMATO TRAVADO DAS TABELAS: Mantenha EXATAMENTE 6 colunas na tabela da Seção 3 (Parâmetro | Voo | Média | P95 | Máximo | Oscilação (Std)) com Voo A e Voo B em linhas separadas — NUNCA crie 9 colunas e NUNCA invente Nh P95 (use `-`).
-- PROIBIDO escrever literalmente as palavras "Título Técnico" em qualquer tópico; use subtítulos reais em negrito (ex.: `* **Demanda de Torque:** ...`).
-- PROIBIDO terminar com "Recomendação de monitoramento", "Nota de integridade" ou comentários sobre o processo.
-- NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- Abaixo de cada tabela, escreva de 3 a 4 tópicos curtos com interpretação causal quantificada.
+[TABELA 1 — PERFIL]
+{tab_tr1}
+[TABELA 2 — ISO-TORQUE]
+{tab_tr2}
+[TABELA 3 — MOTOR COMPLETO]
+{tab_tr3}
+Margens: T5 até {lim_itt:.0f} ºC -> Voo A {margem_itt_A} / Voo B {margem_itt_B} | Ng até {lim_ng:.1f}% -> Voo A {margem_ng_A} / Voo B {margem_ng_B}
+[TABELA 4 — LUBRIFICAÇÃO]
+{tab_tr4}
+[TABELA 5 — LIMITES]
+{tab_tr5}
 
-# ESTUDO DETALHADO DE PERFORMANCE E DEGRADAÇÃO DE MOTOR (TREND MONITORING)
+=== REGRAS RÍGIDAS ===
+- Se o veredito acima for ESTÁVEL (SEM DEGRADAÇÃO TERMODINÂMICA DO MOTOR), é ESTRITAMENTE PROIBIDO escrever "degradação acentuada", "desgaste progressivo" ou "deterioração termodinâmica". Separe sempre: (1) saúde intrínseca do motor (Iso-Torque estável) e (2) perfil de missão diferente + eventuais excedências operacionais (como Nh > 100%).
+- FÍSICA INVIOLÁVEL: Ar mais denso (altitude menor) REDUZ o Ng e T5 para um mesmo torque; variação de Ng/T5 no voo completo acompanhando variação de Torque e IAS decorre da DEMANDA DE POTÊNCIA DA MISSÃO.
+- NÃO escreva "Título Técnico", NÃO prescreva manutenção/monitoramento e NÃO adicione "Nota de integridade" ou "Recomendação de vigilância".
+- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas (1 parágrafo objetivo em [[SINTESE]] e 2 a 3 tópicos `* **Rótulo Real:** ...` em [[SEC1]]..[[SEC5]]):
+
+[[SINTESE]]
+[[SEC1]]
+[[SEC2]]
+[[SEC3]]
+[[SEC4]]
+[[SEC5]]
+"""
+                                    resp_tr_raw = gerar_texto_ia(prompt_trend)
+                                    sec_tr = extrair_secoes_ia(resp_tr_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4", "SEC5"], fallbacks={
+                                        "SINTESE": motivo_tendencia_iso,
+                                        "SEC5": f"* **Veredito Técnico:** {motivo_tendencia_iso}"
+                                    })
+                                    texto_ia_trend = f"""# ESTUDO DETALHADO DE PERFORMANCE E DEGRADAÇÃO DE MOTOR (TREND MONITORING)
 ## SÍNTESE EXECUTIVA DA TENDÊNCIA
+**Classificação de Saúde do Motor (Iso-Torque):** {classif_tendencia_iso}. **Auditoria de Limites:** {veredito_lim_tr}
+
+{sec_tr['SINTESE']}
+
 ## 1. EQUIVALÊNCIA DE MISSÃO E PERFIL DE VOO
-| Parâmetro | Voo A | Voo B | Delta (B - A) |
-| :--- | :--- | :--- | :--- |
-| Altitude MSL Média / Máxima (ft) | ... | ... | ... |
-| Velocidade IAS Média / Máxima (kt) | ... | ... | ... |
-| Força G Mínima / Máxima (G) | ... | ... | ... |
+{tab_tr1}
+
+{sec_tr['SEC1']}
 
 ## 2. EFICIÊNCIA EM BANDA DE ISO-TORQUE (MESMA CARGA MECÂNICA)
-| Indicador (Iso-Torque) | Voo A | Voo B | Delta (B - A) |
-| :--- | :--- | :--- | :--- |
-| Torque Médio na Banda (lb.ft) | ... | ... | ... |
-| T5 / ITT Média para o Mesmo Torque (ºC) | ... | ... | ... |
-| Ng Média para o Mesmo Torque (%) | ... | ... | ... |
-| Altitude / IAS Média na Banda | ... | ... | ... |
-| Índice Térmico (ºC por 1000 lb.ft) | ... | ... | ... |
-| Índice de Compressor (% Ng por 1000 lb.ft) | ... | ... | ... |
+{tab_tr2}
+
+{sec_tr['SEC2']}
 
 ## 3. PERFORMANCE COMPARADA DO MOTOR (TORQUE, T5/ITT, NG E NH)
-| Parâmetro | Voo | Média | P95 | Máximo | Oscilação (Std) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Torque (lb.ft) | Voo A | ... | ... | ... | ... |
-| Torque (lb.ft) | Voo B | ... | ... | ... | ... |
-| Temperatura T5 / ITT (ºC) | Voo A | ... | ... | ... | ... |
-| Temperatura T5 / ITT (ºC) | Voo B | ... | ... | ... | ... |
-| Gerador de Gás Ng (%) | Voo A | ... | ... | ... | ... |
-| Gerador de Gás Ng (%) | Voo B | ... | ... | ... | ... |
-| Rotação da Hélice Nh (%) | Voo A | ... | - | ... | ... |
-| Rotação da Hélice Nh (%) | Voo B | ... | - | ... | ... |
+{tab_tr3}
+
+{sec_tr['SEC3']}
 
 ## 4. SISTEMA DE LUBRIFICAÇÃO (OILT E OILP EM REGIME)
-| Parâmetro | Voo | Mínimo | Média | Máximo |
-| :--- | :--- | :--- | :--- | :--- |
-| Temperatura do Óleo - OilT (ºC) | Voo A | - | ... | ... |
-| Temperatura do Óleo - OilT (ºC) | Voo B | - | ... | ... |
-| Pressão do Óleo - OilP (PSI) | Voo A | ... | ... | ... |
-| Pressão do Óleo - OilP (PSI) | Voo B | ... | ... | ... |
+{tab_tr4}
 
-## 5. CONFORMIDADE DE LIMITES E CLASSIFICAÇÃO FINAL DA TENDÊNCIA (ESTÁVEL / DESVIO LEVE / DEGRADAÇÃO ACENTUADA)
-| Limite Operacional | Referência ({projeto_atual}) | Voo A | Voo B | Status |
-| :--- | :--- | :--- | :--- | :--- |
-| Torque Red Line | {l_tq_red} lb.ft | ... | ... | ... |
-| T5 / ITT Amarelo / Red | {l_itt_yel} / {l_itt_red} ºC | ... | ... | ... |
-| Ng Amarelo / Red | {l_ng_yel} / {l_ng_red}% | ... | ... | ... |
-| Nh Red Line | {l_nh_red}% | ... | ... | ... |
-| OilT Red Line | {l_oilt_red} ºC | ... | ... | ... |
-| OilP (Faixa Regime) | {l_oilp_min} a {l_oilp_red} PSI | ... | ... | ... |
-"""
-                                texto_ia_trend = gerar_texto_ia(prompt_trend)
+{sec_tr['SEC4']}
+
+## 5. CONFORMIDADE DE LIMITES E CLASSIFICAÇÃO FINAL DA TENDÊNCIA
+{tab_tr5}
+
+{sec_tr['SEC5']}"""
                                 st.session_state.obs_graficos = texto_ia_trend
                                 st.session_state["_sync_trend_ia"] = True
                                 mod_usado = st.session_state.get("ultimo_modelo_ia", "IA")
@@ -4406,55 +4514,63 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
                             if e_pistao:
                                 tem_pane_p = bool(analise_6egt and analise_6egt.get("tem_pane"))
                                 r_last_v = df_voo.iloc[-1] if not df_voo.empty else df.iloc[-1]
-                                coord_pouso = f"{r_last_v['Latitude']:.5f}, {r_last_v['Longitude']:.5f} (Alt MSL: {r_last_v.get('AltMSL', 0):.0f} ft)" if pd.notna(r_last_v.get('Latitude')) else "N/D"
+                                coord_pouso = f"{r_last_v['Latitude']:.5f}, {r_last_v['Longitude']:.5f} ({r_last_v.get('AltMSL', 0):.0f} ft)" if pd.notna(r_last_v.get('Latitude')) else "N/D"
 
-                                # Eventos de Overspeed RPM (> l_rpm_red) agrupados por ocorrência distinta (>20s entre picos)
+                                # Eventos distintos de Overspeed RPM (> l_rpm_red)
                                 bloco_overspeed = "- Nenhum evento de overspeed de RPM acima da Linha Vermelha."
                                 if l_rpm_red is not None and 'E1 RPM' in df.columns:
                                     df_os = df[df['E1 RPM'] > l_rpm_red].copy()
                                     if not df_os.empty:
                                         gaps_os = df_os['Datetime'].diff().dt.total_seconds().fillna(0) > 20
                                         df_os['_grp'] = gaps_os.cumsum()
-                                        picos_os = []
-                                        for _, g_os in df_os.groupby('_grp'):
-                                            picos_os.append(g_os.loc[g_os['E1 RPM'].idxmax()])
-                                        total_os = len(picos_os)
+                                        picos_os = [g_os.loc[g_os['E1 RPM'].idxmax()] for _, g_os in df_os.groupby('_grp')]
                                         top_os = sorted(picos_os, key=lambda r: float(r['E1 RPM']), reverse=True)[:5]
                                         top_os.sort(key=lambda r: r['Datetime'])
-                                        evs_os = [f"  * Total de eventos distintos acima da Red Line: {total_os} (principais picos):"]
+                                        evs_os = [f"  * Total de eventos distintos acima de {l_rpm_red:.0f} RPM: {len(picos_os)} (principais picos):"]
                                         for rmx in top_os:
                                             evs_os.append(
-                                                f"  * {rmx['Datetime'].strftime('%H:%M:%S')}: pico {rmx['E1 RPM']:.1f} RPM (+{rmx['E1 RPM'] - l_rpm_red:.1f} RPM acima da Red Line) | Alt {rmx.get('AltMSL', 0):.0f} ft | IAS {rmx.get('IAS', 0):.0f} kt | MAP {rmx.get('E1 MAP', 0):.1f} inHg"
+                                                f"  * {rmx['Datetime'].strftime('%H:%M:%S')}: {rmx['E1 RPM']:.1f} RPM (+{rmx['E1 RPM'] - l_rpm_red:.1f}) | Alt {rmx.get('AltMSL', 0):.0f} ft | IAS {rmx.get('IAS', 0):.0f} kt | MAP {rmx.get('E1 MAP', 0):.1f} inHg"
                                             )
                                         bloco_overspeed = "\n".join(evs_os)
 
-                                # Razão de subida/descida (VSpd) na fase da pane, se existir
-                                info_vspd_pane = ""
+                                info_vspd_pane = "N/D"
                                 if tem_pane_p and not analise_6egt["df_pane"].empty and 'VSpd' in analise_6egt["df_pane"].columns:
                                     vp_s = analise_6egt["df_pane"]['VSpd'].dropna()
                                     if not vp_s.empty:
-                                        info_vspd_pane = f"- Comportamento de Energia Vertical (VSpd) na Fase da Pane: Máx Subida {vp_s.max():+.0f} fpm | Máx Descida {vp_s.min():+.0f} fpm | Média {vp_s.mean():+.0f} fpm"
+                                        info_vspd_pane = f"{vp_s.max():+.0f} / {vp_s.min():+.0f} / {vp_s.mean():+.0f} fpm"
 
-                                # Marcha lenta pós-pouso no solo (confirmação de persistência de falha)
-                                info_pos_pouso = ""
+                                info_pos_pouso = "- Sem registros de marcha lenta pós-pouso."
                                 if analise_6egt and not analise_6egt["df_pos_pouso"].empty:
                                     dpp = analise_6egt["df_pos_pouso"]
                                     egts_pp = " | ".join([f"EGT{c}={dpp[f'E1 EGT{c}'].mean():.0f}ºF" for c in range(1, 7) if f'E1 EGT{c}' in dpp.columns])
                                     chts_pp = " | ".join([f"CHT{c}={dpp[f'E1 CHT{c}'].mean():.0f}ºF" for c in range(1, 7) if f'E1 CHT{c}' in dpp.columns])
-                                    info_pos_pouso = f"- Marcha Lenta Pós-Pouso no Solo (RPM médio {dpp['E1 RPM'].mean():.0f}):\n  * EGTs Médios no Solo: {egts_pp}\n  * CHTs Médios no Solo: {chts_pp}"
+                                    info_pos_pouso = f"- Marcha Lenta Pós-Pouso (RPM médio {dpp['E1 RPM'].mean():.0f}): EGTs [{egts_pp}] | CHTs [{chts_pp}]"
 
-                                res_cils = []
-                                for cil in range(1, 7):
-                                    banco = "Esquerdo (Par)" if cil % 2 == 0 else "Direito (Ímpar)"
-                                    res_cils.append(
-                                        f"  * Cilindro {cil} [Banco {banco}]: EGT Média {_safe(df_voo, f'E1 EGT{cil}', 'mean', '{:.1f}')} ºF | Mín Voo {_safe(df_voo, f'E1 EGT{cil}', 'min', '{:.1f}')} ºF | Máx {_safe(df_voo, f'E1 EGT{cil}', 'max', '{:.1f}')} ºF || "
-                                        f"CHT Média {_safe(df_voo, f'E1 CHT{cil}', 'mean', '{:.1f}')} ºF | Máx {_safe(df_voo, f'E1 CHT{cil}', 'max', '{:.1f}')} ºF"
-                                    )
-                                txt_cils = "\n".join(res_cils)
+                                # === TABELAS 100% DETERMINÍSTICAS DO T-25M ===
+                                tab_p1 = f"""| Parâmetro | Valor Registrado |
+| :--- | :--- |
+| Acionamento / Decolagem / Pouso / Corte | {tempos.get('acionamento', 'N/D')} / {tempos.get('decolagem', 'N/D')} / {tempos.get('pouso', 'N/D')} / {tempos.get('corte', 'N/D')} |
+| Tempo Efetivo de Voo | {tempos.get('t_voo', 'N/D')} |
+| Altitude MSL Média / Máxima (ft) | {_safe(df_voo, 'AltMSL', 'mean', '{:.0f}')} / {_safe(df_voo, 'AltMSL', 'max', '{:.0f}')} |
+| Velocidade IAS Média / P95 / Máxima (kt) | {_safe(df_voo, 'IAS', 'mean', '{:.1f}')} / {_safe(df_voo, 'IAS', 'p95', '{:.1f}')} / {_safe(df_voo, 'IAS', 'max', '{:.1f}')} |
+| Coordenadas e Elevação do Pouso | {coord_pouso} |"""
+                                if tem_pane_p and info_vspd_pane != "N/D":
+                                    tab_p1 += f"\n| VSpd na Fase da Pane (Subida / Descida / Média) | {info_vspd_pane} |"
 
-                                bloco_6egt_ia = analise_6egt["bloco_prompt_ia"] if analise_6egt is not None else "- Sem anomalia de assimetria de EGT detectada."
+                                tab_p2 = f"""| Parâmetro | Mínimo | Média | Máximo | Referência |
+| :--- | :--- | :--- | :--- | :--- |
+| Força G (NormAc) | {min_g:.2f} G | {_safe(df_voo, 'NormAc', 'mean', '{:.2f}')} G | {max_g:.2f} G | {l_g_min}G a +{l_g_max}G |
+| Arfagem - Pitch (º) | {_safe(df_voo, 'Pitch', 'min', '{:.1f}')} | - | {_safe(df_voo, 'Pitch', 'max', '{:.1f}')} | Atitudes elevadas: {amostras_acro} amostras |
+| Rolagem - Roll (º) | {_safe(df_voo, 'Roll', 'min', '{:.1f}')} | - | {_safe(df_voo, 'Roll', 'max', '{:.1f}')} | Voo invertido (<-0.15G): {seg_inv_max}s |
+| Pouso (IAS Toque / IAS Final 60s / Pico G) | {ias_toque_inst} kt | {ias_final} kt | {g_pouso} G | Arco Branco: 55–62 kt |"""
 
-                                # Constrói a tabela exata Normal vs Pane para a IA copiar integralmente na Seção 3
+                                tab_p3_glob = f"""| Parâmetro | Média | P95 | Máximo | Oscilação (Std) | Red Line |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Rotação do Motor - RPM | {_safe(df_voo, 'E1 RPM', 'mean', '{:.0f}')} | {_safe(df_voo, 'E1 RPM', 'p95', '{:.0f}')} | {pico_rpm_c:.1f} | {_safe(df_voo, 'E1 RPM', 'std', '{:.0f}')} | {l_rpm_red} |
+| Pressão de Admissão - MAP (inHg) | {_safe(df_voo, 'E1 MAP', 'mean', '{:.1f}')} | {_safe(df_voo, 'E1 MAP', 'p95', '{:.1f}')} | {pico_map_c:.1f} | {_safe(df_voo, 'E1 MAP', 'std', '{:.1f}')} | {l_map_red} |
+| CHT Máximo dos 6 Cilindros (ºF) | {_safe(df_voo, 'E1 CHT_Max', 'mean', '{:.0f}')} | {_safe(df_voo, 'E1 CHT_Max', 'p95', '{:.0f}')} | {pico_cht_c:.1f} | {_safe(df_voo, 'E1 CHT_Max', 'std', '{:.1f}')} | {l_cht_red} |
+| EGT Máximo dos 6 Cilindros (ºF) | {_safe(df_voo, 'E1 EGT_Max', 'mean', '{:.0f}')} | {_safe(df_voo, 'E1 EGT_Max', 'p95', '{:.0f}')} | {pico_egt_c:.1f} | - | {l_egt_red} |"""
+
                                 if tem_pane_p and analise_6egt is not None:
                                     linhas_md_6c = [
                                         "| Cilindro (Banco) | EGT Normal Méd/Máx (ºF) | EGT Pane Mín/Méd/Máx (ºF) | CHT Normal Méd/Máx (ºF) | CHT Pane Mín/Máx (ºF) | Diagnóstico na Fase da Pane |",
@@ -4468,207 +4584,238 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
                                         linhas_md_6c.append(
                                             f"| {nome_c6} | {r_c6['EGT Normal Méd/Máx (ºF)']} | {r_c6['EGT Pane Mín/Méd/Máx (ºF)']} | {r_c6['CHT Normal Méd/Máx (ºF)']} | {r_c6['CHT Pane Mín/Máx (ºF)']} | {r_c6['Diagnóstico Automático']} |"
                                         )
-                                    modelo_tab_cils = "\n".join(linhas_md_6c)
+                                    tab_p3_cils = "\n".join(linhas_md_6c)
+                                else:
+                                    linhas_md_6c = [
+                                        "| Cilindro (Banco) | EGT Mín Voo (ºF) | EGT Média (ºF) | EGT Máxima (ºF) | CHT Média (ºF) | CHT Máxima (ºF) |",
+                                        "| :--- | :--- | :--- | :--- | :--- | :--- |"
+                                    ]
+                                    for cil in range(1, 7):
+                                        b_lbl = "Esq." if cil % 2 == 0 else "Dir."
+                                        linhas_md_6c.append(
+                                            f"| Cilindro {cil} ({b_lbl}) | {_safe(df_voo, f'E1 EGT{cil}', 'min', '{:.1f}')} | {_safe(df_voo, f'E1 EGT{cil}', 'mean', '{:.1f}')} | {_safe(df_voo, f'E1 EGT{cil}', 'max', '{:.1f}')} | {_safe(df_voo, f'E1 CHT{cil}', 'mean', '{:.1f}')} | {_safe(df_voo, f'E1 CHT{cil}', 'max', '{:.1f}')} |"
+                                        )
+                                    linhas_md_6c.append(
+                                        f"| Spread EGT (Máx-Mín) | {_safe(df_voo, 'E1 EGT_Spread', 'min', '{:.1f}')} | {_safe(df_voo, 'E1 EGT_Spread', 'mean', '{:.1f}')} | {spread_egt_c:.1f} | - | - |"
+                                    )
+                                    tab_p3_cils = "\n".join(linhas_md_6c)
+
+                                tab_p4 = f"""| Parâmetro | Mínimo | Média | Máximo | Faixa / Limite |
+| :--- | :--- | :--- | :--- | :--- |
+| Temperatura do Óleo - OilT (ºF) | - | {_safe(df_mot, 'E1 OilT', 'mean', '{:.0f}')} | {_safe(df_mot, 'E1 OilT', 'max', '{:.1f}')} | {l_oilt_min} a {l_oilt_red} ºF |
+| Pressão do Óleo - OilP (PSI) | {_safe(df_mot_estab_p, 'E1 OilP', 'min', '{:.0f}')} | {_safe(df_mot_estab_p, 'E1 OilP', 'mean', '{:.0f}')} | {_safe(df_mot_estab_p, 'E1 OilP', 'max', '{:.0f}')} | {l_oilp_min} a {l_oilp_red} PSI |
+| Pressão de Combustível - FPres (PSI) | {_safe(df_voo, 'E1 FPres', 'min', '{:.1f}')} | {_safe(df_voo, 'E1 FPres', 'mean', '{:.1f}')} | {_safe(df_mot, 'E1 FPres', 'max', '{:.1f}')} | 7.5 a 9.75 PSI (RPM Máx) |
+| Tensão do Barramento (Volts) | {_safe(df_mot_estab_p, 'bus1volts', 'min', '{:.1f}')} | {_safe(df_mot_estab_p, 'bus1volts', 'mean', '{:.1f}')} | {_safe(df_mot_estab_p, 'bus1volts', 'max', '{:.1f}')} | Mín {l_volt_min} V |"""
+
+                                if tem_pane_p and analise_6egt is not None and not analise_6egt["df_marcos"].empty:
                                     linhas_md_m = [
-                                        "## 5. CRONOLOGIA DA ANOMALIA, EXCEDÊNCIAS E CONCLUSÕES TÉCNICAS",
                                         "| Hora | Marco / Evento | Alt (ft) | IAS (kt) | RPM | MAP | FPres | EGT4 / EGT5 / EGT6 (ºF) | Spread |",
                                         "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
                                     ]
-                                    if not analise_6egt["df_marcos"].empty:
-                                        for _, rm5 in analise_6egt["df_marcos"].iterrows():
-                                            eg_dest = f"{rm5.get('EGT4','-')} / {rm5.get('EGT5','-')} / {rm5.get('EGT6','-')}"
-                                            linhas_md_m.append(
-                                                f"| {rm5['Hora']} | {rm5['Marco / Evento']} | {rm5['Alt (ft)']} | {rm5['IAS (kt)']} | {rm5['RPM']} | {rm5['MAP']} | {rm5['FPres']} | {eg_dest} | {rm5['Spread']} |"
-                                            )
-                                    modelo_sec5 = "\n".join(linhas_md_m)
+                                    for _, rm5 in analise_6egt["df_marcos"].iterrows():
+                                        eg_dest = f"{rm5.get('EGT4','-')} / {rm5.get('EGT5','-')} / {rm5.get('EGT6','-')}"
+                                        linhas_md_m.append(
+                                            f"| {rm5['Hora']} | {rm5['Marco / Evento']} | {rm5['Alt (ft)']} | {rm5['IAS (kt)']} | {rm5['RPM']} | {rm5['MAP']} | {rm5['FPres']} | {eg_dest} | {rm5['Spread']} |"
+                                        )
+                                    tab_p5 = "\n".join(linhas_md_m)
+                                    tit_p5 = "## 5. CRONOLOGIA DA ANOMALIA, EXCEDÊNCIAS E CONCLUSÕES TÉCNICAS"
                                 else:
-                                    modelo_tab_cils = """| Cilindro (Banco) | EGT Mín Voo (ºF) | EGT Média (ºF) | EGT Máxima (ºF) | CHT Média (ºF) | CHT Máxima (ºF) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Cilindro 1 (Dir.) | ... | ... | ... | ... | ... |
-| Cilindro 2 (Esq.) | ... | ... | ... | ... | ... |
-| Cilindro 3 (Dir.) | ... | ... | ... | ... | ... |
-| Cilindro 4 (Esq.) | ... | ... | ... | ... | ... |
-| Cilindro 5 (Dir.) | ... | ... | ... | ... | ... |
-| Cilindro 6 (Esq.) | ... | ... | ... | ... | ... |
-| Spread EGT (Máx-Mín) | ... | ... | ... | - | - |"""
-                                    modelo_sec5 = """## 5. AUDITORIA DE EXCEDÊNCIAS, MARGENS OPERACIONAIS E CONCLUSÕES TÉCNICAS"""
+                                    tab_p5 = ""
+                                    tit_p5 = "## 5. AUDITORIA DE EXCEDÊNCIAS, MARGENS OPERACIONAIS E CONCLUSÕES TÉCNICAS"
 
                                 prompt = f"""
-Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo abaixo da aeronave a pistão {projeto_atual} (Motor Boxer Lycoming IO-540-K1D5 — 6 Cilindros: Banco Esquerdo = cilindros pares 2, 4, 6; Banco Direito = cilindros ímpares 1, 3, 5), analisando EXCLUSIVAMENTE os sensores gravados pelo Garmin GDU 1060 TXi.
+Todas as tabelas numéricas do voo do {projeto_atual} (Motor Boxer Lycoming IO-540-K1D5 — 6 Cilindros: Banco Esquerdo = pares 2, 4, 6; Banco Direito = ímpares 1, 3, 5) já foram geradas em Python com 100% de precisão e serão inseridas automaticamente pelo sistema.
+Sua função é escrever EXCLUSIVAMENTE a análise técnica de engenharia dentro das 6 tags abaixo. NÃO gere tabelas Markdown (`|...|`) e NÃO crie títulos `#`.
 
-=== 1. CRONOLOGIA, ENERGIA E LOCAL DE POUSO ===
-- Aeronave / Perfil: {projeto_atual} ({tipo_projeto} | Motor a Pistão 6 Cilindros)
-- Acionamento: {tempos.get('acionamento', 'N/D')} | Decolagem: {tempos.get('decolagem', 'N/D')}
-- Pouso: {tempos.get('pouso', 'N/D')} | Corte: {tempos.get('corte', 'N/D')}
-- Tempo Efetivo de Voo: {tempos.get('t_voo', 'N/D')}
-- Coordenadas e Elevação no Toque: {coord_pouso}
-{info_vspd_pane}
-
-=== 2. PARÂMETROS DE VOO, ATITUDE E CÉLULA (EM VOO) ===
-- Altitude MSL (ft): Média {_safe(df_voo, 'AltMSL', 'mean', '{:.0f}')} ft | Máxima {_safe(df_voo, 'AltMSL', 'max', '{:.0f}')} ft
-- Velocidade Indicada IAS (kt): Média {_safe(df_voo, 'IAS', 'mean', '{:.1f}')} kt | P95 {_safe(df_voo, 'IAS', 'p95', '{:.1f}')} kt | Máxima {_safe(df_voo, 'IAS', 'max', '{:.1f}')} kt (VNE: 240 kt)
-- Arfagem Pitch (º): Mínima {_safe(df_voo, 'Pitch', 'min', '{:.1f}')}º | Máxima {_safe(df_voo, 'Pitch', 'max', '{:.1f}')}º
-- Rolagem Roll (º): Mínima {_safe(df_voo, 'Roll', 'min', '{:.1f}')}º | Máxima {_safe(df_voo, 'Roll', 'max', '{:.1f}')}º
-- Registros em Atitude Elevada (|Pitch| > 45º ou |Roll| > 60º): {amostras_acro} amostras
-- Força G (NormAc): Mínima {min_g:.2f}G | Média {_safe(df_voo, 'NormAc', 'mean', '{:.2f}')}G | Máxima +{max_g:.2f}G (Pico acoplado: {snap_g_max} | Limites: {l_g_min}G a +{l_g_max}G)
-- Aproximação Final (últimas 60 amostras em voo): IAS média {ias_final} kt | IAS no Instante do Toque: {ias_toque_inst} kt | Pico de Força G no toque: {g_pouso}G
-
-=== 3. PARÂMETROS GLOBAIS DO MOTOR LYCOMING IO-540 E MARGENS ===
-- Rotação (RPM): Média {_safe(df_voo, 'E1 RPM', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 RPM', 'p95', '{:.0f}')} | Máximo {pico_rpm_c:.1f} ({_margem_s(pico_rpm_c, l_rpm_red, 'RPM')}) | Std {_safe(df_voo, 'E1 RPM', 'std', '{:.0f}')}
+=== VEREDITO E EXCEDÊNCIAS PRÉ-AUDITADAS ===
+- VEREDITO: {veredito_red_ia}
+{texto_alertas}
 - Ocorrências de Overspeed RPM (> {l_rpm_red} RPM):
 {bloco_overspeed}
-- Admissão - MAP (inHg): Média {_safe(df_voo, 'E1 MAP', 'mean', '{:.1f}')} | P95 {_safe(df_voo, 'E1 MAP', 'p95', '{:.1f}')} | Máximo {pico_map_c:.1f} ({_margem_s(pico_map_c, l_map_red, 'inHg')}) | Std {_safe(df_voo, 'E1 MAP', 'std', '{:.1f}')}
-- Pico CHT Máximo (ºF): Média {_safe(df_voo, 'E1 CHT_Max', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 CHT_Max', 'p95', '{:.0f}')} | Máximo {pico_cht_c:.1f} ({_margem_s(pico_cht_c, l_cht_red, 'ºF')}) | Std {_safe(df_voo, 'E1 CHT_Max', 'std', '{:.1f}')} (Arco Amarelo: {l_cht_yel} ºF)
-- Pico EGT Máximo (ºF): Média {_safe(df_voo, 'E1 EGT_Max', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 EGT_Max', 'p95', '{:.0f}')} | Máximo {pico_egt_c:.1f} | Spread Máx EGT em voo: {spread_egt_c:.1f} ºF
-- Pressão de Combustível - FPres (PSI): Mín Voo {_safe(df_voo, 'E1 FPres', 'min', '{:.1f}')} | Média {_safe(df_voo, 'E1 FPres', 'mean', '{:.1f}')} | Máxima {_safe(df_mot, 'E1 FPres', 'max', '{:.1f}')} PSI
-- Consolidado Global dos 6 Cilindros (Todo o Voo):
-{txt_cils}
-
-=== 4. SISTEMA DE LUBRIFICAÇÃO E ELÉTRICA (MOTOR EM REGIME RPM > 500) ===
-- Temperatura do Óleo - OilT (ºF): Média {_safe(df_mot, 'E1 OilT', 'mean', '{:.0f}')} ºF | Máxima {_safe(df_mot, 'E1 OilT', 'max', '{:.1f}')} ºF (Verde: {l_oilt_min}–{l_oilt_red} ºF | Red Line: {l_oilt_red} ºF)
-- Pressão do Óleo - OilP (PSI): Mínima em Voo {_safe(df_voo, 'E1 OilP', 'min', '{:.0f}')} PSI | Mínima em Regime Estabilizado (após 15s da partida) {_safe(df_mot_estab_p, 'E1 OilP', 'min', '{:.0f}')} PSI | Média {_safe(df_mot_estab_p, 'E1 OilP', 'mean', '{:.0f}')} PSI | Máxima {_safe(df_mot_estab_p, 'E1 OilP', 'max', '{:.0f}')} PSI (Verde: 60–90 PSI | Red Line: {l_oilp_min} / {l_oilp_red} PSI)
-- Barramento Elétrico (Volts / Amps): Tensão Mínima {_safe(df_mot, 'bus1volts', 'min', '{:.1f}')} V | Média {_safe(df_mot, 'bus1volts', 'mean', '{:.1f}')} V | Corrente Alt Máx {_safe(df_mot, 'alt1amps', 'max', '{:.1f}')} A
-
-=== 5. DIAGNÓSTICO AUTOMÁTICO DOS 6 EGTs / CHTs (VOO NORMAL VS. PANE E INSTANTES-CHAVE) ===
-{bloco_6egt_ia}
 {info_pos_pouso}
 
-=== 6. VEREDITO DE AUDITORIA E EXCEDÊNCIAS PRÉ-AUDITADAS ===
-- VEREDITO: {veredito_red_ia}
-{texto_alertas}
+[TABELA 1 — PERFIL E POUSO]
+{tab_p1}
+[TABELA 2 — ATITUDES E FORÇA G]
+{tab_p2}
+Pico G acoplado: {snap_g_max}
+[TABELA 3.1 — MOTOR GLOBAL]
+{tab_p3_glob}
+Margens: RPM {_margem_s(pico_rpm_c, l_rpm_red, 'RPM')} | MAP {_margem_s(pico_map_c, l_map_red, 'inHg')} | CHT {_margem_s(pico_cht_c, l_cht_red, 'ºF')}
+[TABELA 3.2 — 6 CILINDROS]
+{tab_p3_cils}
+[TABELA 4 — LUBRIFICAÇÃO, COMBUSTÍVEL E ELÉTRICA]
+{tab_p4}
+[TABELA 5 — CRONOLOGIA DA ANOMALIA]
+{tab_p5 if tab_p5 else "Sem anomalia de assimetria de EGT."}
 
-=== DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
-- NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- MANTENHA EXATAMENTE a numeração das seções (`## 1.`, `## 2.`, `## 3.`, `## 4.`, `## 5.`) e COPIE INTEGRALMENTE as tabelas pré-preenchidas da Seção 3 (6 cilindros Normal vs. Pane) e da Seção 5 (Cronologia da Anomalia), sem cortar linhas e sem adicionar linhas vazias extras.
-- DIFERENCIE claramente "IAS Média na Final (últimos 60s)" de "IAS no Instante do Toque" na Seção 2.
-- FÍSICA DE MOTOR ASPIRADO E HÉLICE CONSTANTE: (a) Overspeed > 2700 RPM decorre de transientes de manobra/picada/governador, nunca de densidade do ar; (b) em motor aspirado (Lycoming IO-540), maior altitude REDUZ a pressão máxima de admissão disponível (MAP), nunca diga que altitude alta "exigiu aumento de MAP"; (c) se `Voo invertido: 0s` e G mínimo > 0G, não afirme que houve períodos de voo invertido.
-- ZERO PRESCRIÇÃO DE MANUTENÇÃO: Não encerre citando manutenção ou inspeção mecânica.
-- ABERTURA EXECUTIVA: Em `## SÍNTESE EXECUTIVA E DIAGNÓSTICO PRINCIPAL`, dê o veredito técnico completo já no primeiro parágrafo (deixando claro se houve apagamento total simultâneo ou perda específica de cilindro, o horário exato de início, qual cilindro/banco foi afetado, o comportamento secundário de outros cilindros, os picos de RPM acima da Red Line e o desfecho do pouso).
-- Logo abaixo de CADA tabela, escreva de 2 a 3 tópicos concisos com subtítulo real em negrito (ex.: `* **Envelope Estrutural:** ...` — nunca escreva literalmente "Título Técnico").
-- Na Seção 5, reconstrua a cronologia causal passo a passo (potência/MAP/FPres -> resposta dos 6 EGTs e CHTs -> perda ou manutenção de energia/altitude -> marcha lenta pós-pouso) e finalize com conclusões técnicas abordando explicitamente: (a) descarte ou confirmação de falha de sonda pelo cruzamento EGT × CHT; (b) distribuição por banco (Esquerdo 2-4-6 vs Direito 1-3-5) e sobrecarga térmica relativa nos cilindros ativos; (c) preservação dos cabeçotes (CHTs), lubrificação e barramento elétrico; e (d) todas as excedências pré-auditadas sem omitir nenhuma.
+=== REGRAS RÍGIDAS ===
+- Em motor a pistão aspirado (IO-540), maior altitude REDUZ a pressão máxima de admissão (MAP) disponível; overspeed de RPM decorre de transientes de manobra/picada/governador.
+- Se Voo invertido = 0s e G mínimo > 0G, NÃO fale em "voo invertido".
+- Em [[SEC5]], aborde objetivamente: (a) cruzamento EGT × CHT descartando falha isolada de sonda; (b) concentração por banco (Esquerdo 2-4-6 vs Direito 1-3-5) e sobrecarga térmica no cilindro mais quente; (c) persistência no solo pós-pouso; (d) preservação dos cabeçotes (CHTs), lubrificação e elétrica; e (e) todas as excedências sem prescrever manutenção.
+- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas (1 parágrafo denso em [[SINTESE]], 2 a 3 tópicos `* **Rótulo Real:** ...` em [[SEC1]]..[[SEC4]], e 4 tópicos conclusivos em [[SEC5]]):
 
-# ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE - T-25M (PISTÃO)
+[[SINTESE]]
+[[SEC1]]
+[[SEC2]]
+[[SEC3]]
+[[SEC4]]
+[[SEC5]]
+"""
+                                resp_s_raw = gerar_texto_ia(prompt)
+                                fb_sec5 = "\n".join([f"* {c}" for c in analise_6egt["conclusoes"]]) if analise_6egt else "* **Auditoria:** Parâmetros consolidados conforme tabelas acima."
+                                sec_s = extrair_secoes_ia(resp_s_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4", "SEC5"], fallbacks={
+                                    "SINTESE": f"Voo do {projeto_atual} com duração efetiva de {tempos.get('t_voo', 'N/D')}. {veredito_red_ia}",
+                                    "SEC5": fb_sec5
+                                })
+                                bloco_t5_out = f"{tab_p5}\n\n" if tab_p5 else ""
+                                texto_ia_solo = f"""# ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE - T-25M (PISTÃO)
 ## SÍNTESE EXECUTIVA E DIAGNÓSTICO PRINCIPAL
+{sec_s['SINTESE']}
+
 ## 1. CRONOLOGIA, PERFIL DE VOO E LOCAL DO POUSO
-| Parâmetro | Valor Registrado |
-| :--- | :--- |
-| Acionamento / Decolagem / Pouso / Corte | ... |
-| Tempo Efetivo de Voo | ... |
-| Altitude MSL Média / Máxima (ft) | ... |
-| Velocidade IAS Média / P95 / Máxima (kt) | ... |
-| Coordenadas e Elevação do Pouso | ... |
+{tab_p1}
+
+{sec_s['SEC1']}
 
 ## 2. ATITUDES, ENVELOPE ESTRUTURAL (FORÇA G) E TOQUE
-| Parâmetro | Mínimo | Média | Máximo | Referência |
-| :--- | :--- | :--- | :--- | :--- |
-| Força G (NormAc) | ... | ... | ... | {l_g_min}G a +{l_g_max}G |
-| Arfagem - Pitch (º) | ... | - | ... | Atitudes >45º: {amostras_acro} |
-| Rolagem - Roll (º) | ... | - | ... | Voo invertido: {seg_inv_max}s |
-| Pouso (IAS Toque / IAS Final 60s / Pico G) | {ias_toque_inst} kt | {ias_final} kt | {g_pouso} G | Arco Branco: 55-62 kt |
+{tab_p2}
+
+{sec_s['SEC2']}
 
 ## 3. PERFORMANCE DO MOTOR LYCOMING IO-540 E DOS 6 CILINDROS
-| Parâmetro | Média | P95 | Máximo | Oscilação (Std) | Red Line |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Rotação do Motor - RPM | ... | ... | ... | ... | {l_rpm_red} |
-| Pressão de Admissão - MAP (inHg) | ... | ... | ... | ... | {l_map_red} |
-| CHT Máximo dos 6 Cilindros (ºF) | ... | ... | ... | ... | {l_cht_red} |
-| EGT Máximo dos 6 Cilindros (ºF) | ... | ... | ... | ... | {l_egt_red} |
+{tab_p3_glob}
 
-{modelo_tab_cils}
+{tab_p3_cils}
+
+{sec_s['SEC3']}
 
 ## 4. LUBRIFICAÇÃO, COMBUSTÍVEL E SISTEMA ELÉTRICO (EM REGIME)
-| Parâmetro | Mínimo | Média | Máximo | Faixa / Limite |
-| :--- | :--- | :--- | :--- | :--- |
-| Temperatura do Óleo - OilT (ºF) | - | ... | ... | {l_oilt_min} a {l_oilt_red} ºF |
-| Pressão do Óleo - OilP (PSI) | ... | ... | ... | {l_oilp_min} a {l_oilp_red} PSI |
-| Pressão de Combustível - FPres (PSI) | ... | ... | ... | 7.5 a 9.75 PSI (RPM Máx) |
-| Tensão do Barramento (Volts) | ... | ... | ... | Mín 20.0 V |
+{tab_p4}
 
-{modelo_sec5}
-"""
+{sec_s['SEC4']}
+
+{tit_p5}
+{bloco_t5_out}{sec_s['SEC5']}"""
                             else:
+                                # === TABELAS 100% DETERMINÍSTICAS DO T-27M (TURBINA) ===
+                                tab_t1 = f"""| Parâmetro | Valor Registrado |
+| :--- | :--- |
+| Acionamento / Decolagem / Pouso / Corte | {tempos.get('acionamento', 'N/D')} / {tempos.get('decolagem', 'N/D')} / {tempos.get('pouso', 'N/D')} / {tempos.get('corte', 'N/D')} |
+| Tempo Efetivo de Voo | {tempos.get('t_voo', 'N/D')} |
+| Altitude MSL Média / Máxima (ft) | {_safe(df_voo, 'AltMSL', 'mean', '{:.0f}')} / {_safe(df_voo, 'AltMSL', 'max', '{:.0f}')} |
+| Velocidade IAS Média / P95 / Máxima (kt) | {_safe(df_voo, 'IAS', 'mean', '{:.1f}')} / {_safe(df_voo, 'IAS', 'p95', '{:.1f}')} / {_safe(df_voo, 'IAS', 'max', '{:.1f}')} |"""
+
+                                tab_t2 = f"""| Parâmetro | Mínimo | Média | Máximo | Referência |
+| :--- | :--- | :--- | :--- | :--- |
+| Força G (NormAc) | {min_g:.2f} G | {_safe(df_voo, 'NormAc', 'mean', '{:.2f}')} G | {max_g:.2f} G | {l_g_min}G a +{l_g_max}G |
+| Arfagem - Pitch (º) | {_safe(df_voo, 'Pitch', 'min', '{:.1f}')} | - | {_safe(df_voo, 'Pitch', 'max', '{:.1f}')} | Atitudes elevadas: {amostras_acro} amostras |
+| Rolagem - Roll (º) | {_safe(df_voo, 'Roll', 'min', '{:.1f}')} | - | {_safe(df_voo, 'Roll', 'max', '{:.1f}')} | Voo invertido (<-0.15G): {seg_inv_max}s |
+| Pouso (IAS Final 60s / Pico G Toque) | {ias_toque_inst} kt | {ias_final} kt | {g_pouso} G | Limite Flape: 148 kt |"""
+
+                                tab_t3 = f"""| Parâmetro | Média | P95 | Máximo | Oscilação (Std) | Red Line |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Torque (lb.ft) | {_safe(df_voo, 'E1 Torq ft lbs', 'mean', '{:.0f}')} | {_safe(df_voo, 'E1 Torq ft lbs', 'p95', '{:.0f}')} | {pico_tq:.0f} | {_safe(df_voo, 'E1 Torq ft lbs', 'std', '{:.0f}')} | {l_tq_red} |
+| Temperatura T5 / ITT (ºC) | {_safe(df_voo, 'E1 ITT', 'mean', '{:.0f}')} | {_safe(df_voo, 'E1 ITT', 'p95', '{:.0f}')} | {pico_itt:.0f} | {_safe(df_voo, 'E1 ITT', 'std', '{:.1f}')} | {l_itt_red} |
+| Gerador de Gás Ng (%) | {_safe(df_voo, 'E1 NG', 'mean', '{:.1f}')} | {_safe(df_voo, 'E1 NG', 'p95', '{:.1f}')} | {pico_ng:.1f} | {_safe(df_voo, 'E1 NG', 'std', '{:.2f}')} | {l_ng_red} |
+| Rotação da Hélice Nh (%) | {_safe(df_voo, 'E1 NP %', 'mean', '{:.1f}')} | {_safe(df_voo, 'E1 NP %', 'p95', '{:.1f}')} | {pico_nh:.1f} | {_safe(df_voo, 'E1 NP %', 'std', '{:.2f}')} | {l_nh_red} |"""
+
+                                tab_t4 = f"""| Parâmetro | Mínimo | Média | Máximo | Faixa / Limite |
+| :--- | :--- | :--- | :--- | :--- |
+| Temperatura do Óleo - OilT (ºC) | - | {_safe(df_mot, 'E1 OilT_Celsius', 'mean', '{:.0f}')} | {_safe(df_mot, 'E1 OilT_Celsius', 'max', '{:.0f}')} | Máx {l_oilt_red} ºC |
+| Pressão do Óleo - OilP (PSI) | {_safe(df_mot, 'E1 OilP', 'min', '{:.0f}')} | {_safe(df_mot, 'E1 OilP', 'mean', '{:.0f}')} | {_safe(df_mot, 'E1 OilP', 'max', '{:.0f}')} | {l_oilp_min} a {l_oilp_red} PSI |"""
+
+                                # Tabela 5: Excedências determinísticas parseadas de alertas
+                                if alertas:
+                                    linhas_t5 = [
+                                        "| Evento / Excedência | Severidade | Horário | Altitude | Velocidade | Condição |",
+                                        "| :--- | :--- | :--- | :--- | :--- | :--- |"
+                                    ]
+                                    for al_s in alertas:
+                                        sev_s = "Linha Vermelha" if ("[CRÍTICO]" in al_s or "LINHA VERMELHA" in al_s) else "Arco Amarelo"
+                                        m_ev = re.match(r'^\[[^\]]+\]\s*(.*?)(?:\s*->\s*Ocorrência às\s*(\S+)\s*\|\s*Alt:\s*([^|]+)\|\s*Vel:\s*(.+))?$', al_s.strip())
+                                        if m_ev:
+                                            ev_nome = m_ev.group(1).strip()
+                                            hr_s = (m_ev.group(2) or "-").strip()
+                                            alt_s = (m_ev.group(3) or "-").strip()
+                                            vel_s = (m_ev.group(4) or "-").strip()
+                                            cond_s = "Solo" if vel_s.startswith("0 ") else ("Em Voo" if vel_s != "-" else "-")
+                                        else:
+                                            ev_nome, hr_s, alt_s, vel_s, cond_s = al_s, "-", "-", "-", "-"
+                                        linhas_t5.append(f"| {ev_nome} | {sev_s} | {hr_s} | {alt_s} | {vel_s} | {cond_s} |")
+                                    tab_t5 = "\n".join(linhas_t5)
+                                else:
+                                    tab_t5 = "| Evento / Excedência | Severidade | Condição |\n| :--- | :--- | :--- |\n| Nenhuma excedência registrada | Nominal (Arco Verde) | Todo o voo dentro dos limites |"
+
                                 prompt = f"""
-Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo solo abaixo da aeronave {projeto_atual}, com rigor de Engenharia de Ensaios em Voo, analisando EXCLUSIVAMENTE os parâmetros monitorados pela telemetria.
+Todas as 5 tabelas técnicas do voo solo ({projeto_atual}) já foram geradas em Python com 100% de precisão e serão inseridas automaticamente pelo sistema.
+Sua função é escrever EXCLUSIVAMENTE a interpretação técnica de engenharia dentro das 6 tags exatas abaixo. NÃO gere tabelas Markdown (`|...|`) e NÃO crie títulos `#`.
 
-=== 1. CRONOLOGIA REAL DO VOO ===
-- Aeronave / Perfil: {projeto_atual} ({tipo_projeto} | {qtd_motores_config} motor(es))
-- Acionamento: {tempos.get('acionamento', 'N/D')} | Decolagem: {tempos.get('decolagem', 'N/D')}
-- Pouso: {tempos.get('pouso', 'N/D')} | Corte: {tempos.get('corte', 'N/D')}
-- Tempo Efetivo de Voo: {tempos.get('t_voo', 'N/D')}
-
-=== 2. PARÂMETROS DE VOO, ATITUDE E CÉLULA (EM VOO) ===
-- Altitude MSL (ft): Média {_safe(df_voo, 'AltMSL', 'mean', '{:.0f}')} ft | Máxima {_safe(df_voo, 'AltMSL', 'max', '{:.0f}')} ft
-- Velocidade Indicada IAS (kt): Média {_safe(df_voo, 'IAS', 'mean', '{:.1f}')} kt | P95 {_safe(df_voo, 'IAS', 'p95', '{:.1f}')} kt | Máxima {_safe(df_voo, 'IAS', 'max', '{:.1f}')} kt
-- Arfagem Pitch (º): Mínima {_safe(df_voo, 'Pitch', 'min', '{:.1f}')}º | Máxima {_safe(df_voo, 'Pitch', 'max', '{:.1f}')}º
-- Rolagem Roll (º): Mínima {_safe(df_voo, 'Roll', 'min', '{:.1f}')}º | Máxima {_safe(df_voo, 'Roll', 'max', '{:.1f}')}º
-- Registros em Atitude Elevada (|Pitch| > 45º ou |Roll| > 60º): {amostras_acro} amostras
-- Força G (NormAc): Mínima {min_g:.2f}G | Média {_safe(df_voo, 'NormAc', 'mean', '{:.2f}')}G | Máxima +{max_g:.2f}G (Pico acoplado: {snap_g_max} | Limites: {l_g_min}G a +{l_g_max}G)
-- Exposição a Cargas G: {seg_g3} amostras >= +3.0G | {seg_g4} amostras >= +4.0G | Maior sequência em voo invertido (<-0.15G): {seg_inv_max}s
-- Aproximação Final (últimas 60 amostras em voo): IAS média {ias_final} kt | IAS no Instante do Toque: {ias_toque_inst} kt | Pico de Força G no toque: {g_pouso}G
-
-=== 3. PARÂMETROS DO MOTOR 1, ACOPLAMENTO E MARGENS ===
-- Torque (lb.ft): Média {_safe(df_voo, 'E1 Torq ft lbs', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 Torq ft lbs', 'p95', '{:.0f}')} | Máximo {pico_tq:.0f} ({_margem_s(pico_tq, l_tq_red, 'lb.ft')}) | Std {_safe(df_voo, 'E1 Torq ft lbs', 'std', '{:.0f}')}
-- Temperatura T5 / ITT (ºC): Média {_safe(df_voo, 'E1 ITT', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 ITT', 'p95', '{:.0f}')} | Máximo {pico_itt:.0f} ({_margem_s(pico_itt, l_itt_red, 'ºC')} | Arco Amarelo: {l_itt_yel} ºC) | Std {_safe(df_voo, 'E1 ITT', 'std', '{:.1f}')}
-- Gerador de Gás Ng (%): Média {_safe(df_voo, 'E1 NG', 'mean', '{:.1f}')} | P95 {_safe(df_voo, 'E1 NG', 'p95', '{:.1f}')} | Máximo {pico_ng:.1f} ({_margem_s(pico_ng, l_ng_red, '%')} | Arco Amarelo: {l_ng_yel}%) | Std {_safe(df_voo, 'E1 NG', 'std', '{:.2f}')}
-- Rotação da Hélice Nh (%): Média {_safe(df_voo, 'E1 NP %', 'mean', '{:.1f}')} | P95 {_safe(df_voo, 'E1 NP %', 'p95', '{:.1f}')} | Máximo {pico_nh:.1f} ({_margem_s(pico_nh, l_nh_red, '%')}) | Std {_safe(df_voo, 'E1 NP %', 'std', '{:.2f}')}
-- Acoplamento no Pico de Torque (em voo): {snap_tq_max}
-- Acoplamento no Pico de T5 / ITT (em voo): {snap_itt_max}
-
-=== 4. SISTEMA DE LUBRIFICAÇÃO (MOTOR EM REGIME Ng > 50%) ===
-- Temperatura do Óleo (OilT): Média {_safe(df_mot, 'E1 OilT_Celsius', 'mean', '{:.0f}')} ºC | Máxima {_safe(df_mot, 'E1 OilT_Celsius', 'max', '{:.0f}')} ºC (Red Line: {l_oilt_red} ºC)
-- Pressão do Óleo (OilP): Mínima {_safe(df_mot, 'E1 OilP', 'min', '{:.0f}')} PSI | Média {_safe(df_mot, 'E1 OilP', 'mean', '{:.0f}')} PSI | Máxima {_safe(df_mot, 'E1 OilP', 'max', '{:.0f}')} PSI (Faixa: {l_oilp_min} a {l_oilp_red} PSI)
-
-=== 5. VEREDITO DE AUDITORIA E EXCEDÊNCIAS PRÉ-AUDITADAS ===
+=== VEREDITO DE AUDITORIA (INVIOLÁVEL — ZERO CONTRADIÇÃO) ===
 - VEREDITO: {veredito_red_ia}
 {texto_alertas}
 
-=== DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
-- NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- COERÊNCIA ABSOLUTA: Respeite o VEREDITO acima tanto na SÍNTESE EXECUTIVA quanto no PARECER FINAL. Se houve violação de Linha Vermelha (ex.: Nh > 100%), JAMAIS escreva "nenhum parâmetro ultrapassou a red line" ou "não resultaram em violação da red line".
-- PROIBIDO sugerir monitoramento de vibração, inspeções ou manutenção no Parecer Final.
-- ABERTURA EXECUTIVA: Em `## SÍNTESE EXECUTIVA DA MISSÃO`, entregue já no primeiro parágrafo o enquadramento técnico global do voo (perfil operacional, estabilidade termodinâmica/estrutural, margens residuais do motor e todas as excedências pré-auditadas separando solo vs. voo).
-- Logo abaixo de cada tabela (Seções 1 a 4), escreva de 3 a 4 tópicos concisos iniciados por subtítulo temático real em negrito (nunca escreva literalmente "Título Técnico") com interpretação causal quantificada (correlacionando altitude, velocidade, manobras, acoplamento Torque × T5 × Ng, oscilações Std e margens até a Red Line).
-- Na Seção 5, apresente TODAS as excedências pré-auditadas em tabela (horário, altitude, velocidade, condição Solo/Em Voo e impacto técnico) e finalize com um parecer conclusivo objetivo.
+[TABELA 1 — PERFIL]
+{tab_t1}
+[TABELA 2 — CÉLULA E POUSO]
+{tab_t2}
+Pico G acoplado: {snap_g_max} | Exposição G: {seg_g3} amostras >= +3.0G | {seg_g4} amostras >= +4.0G
+[TABELA 3 — MOTOR 1]
+{tab_t3}
+Margens: Torque {_margem_s(pico_tq, l_tq_red, 'lb.ft')} | T5 {_margem_s(pico_itt, l_itt_red, 'ºC')} | Ng {_margem_s(pico_ng, l_ng_red, '%')} | Nh {_margem_s(pico_nh, l_nh_red, '%')}
+Acoplamento Pico Torque: {snap_tq_max} | Acoplamento Pico T5: {snap_itt_max}
+[TABELA 4 — LUBRIFICAÇÃO]
+{tab_t4}
+[TABELA 5 — EXCEDÊNCIAS]
+{tab_t5}
 
-# ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE (SOLO)
+=== REGRAS RÍGIDAS ===
+- Se o VEREDITO acima indicar violação de Linha Vermelha (ex.: Nh > 100%), JAMAIS escreva "nenhum parâmetro ultrapassou a red line" ou "não resultaram em violação da red line".
+- PROIBIDO sugerir monitoramento de vibração, inspeções ou manutenção.
+- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas (1 parágrafo denso em [[SINTESE]] e 2 a 3 tópicos `* **Rótulo Real:** ...` em [[SEC1]]..[[SEC5]]):
+
+[[SINTESE]]
+[[SEC1]]
+[[SEC2]]
+[[SEC3]]
+[[SEC4]]
+[[SEC5]]
+"""
+                                resp_s_raw = gerar_texto_ia(prompt)
+                                sec_s = extrair_secoes_ia(resp_s_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4", "SEC5"], fallbacks={
+                                    "SINTESE": f"Voo solo do {projeto_atual} com duração efetiva de {tempos.get('t_voo', 'N/D')}. {veredito_red_ia}",
+                                    "SEC5": f"* **Auditoria Consolidada:** {veredito_red_ia}"
+                                })
+                                texto_ia_solo = f"""# ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE (SOLO)
 ## SÍNTESE EXECUTIVA DA MISSÃO
+**Auditoria de Limites:** {veredito_red_ia.split('(')[0].strip()}.
+
+{sec_s['SINTESE']}
+
 ## 1. CRONOLOGIA E PERFIL DE VOO (ALTITUDE E VELOCIDADE)
-| Parâmetro | Valor Registrado |
-| :--- | :--- |
-| Acionamento / Decolagem / Pouso / Corte | ... |
-| Tempo Efetivo de Voo | ... |
-| Altitude MSL Média / Máxima (ft) | ... |
-| Velocidade IAS Média / P95 / Máxima (kt) | ... |
+{tab_t1}
+
+{sec_s['SEC1']}
 
 ## 2. ATITUDES, ENVELOPE ESTRUTURAL (FORÇA G) E POUSO
-| Parâmetro | Mínimo | Média | Máximo | Referência |
-| :--- | :--- | :--- | :--- | :--- |
-| Força G (NormAc) | ... | ... | ... | {l_g_min}G a +{l_g_max}G |
-| Arfagem - Pitch (º) | ... | - | ... | Atitudes >45º: {amostras_acro} |
-| Rolagem - Roll (º) | ... | - | ... | Voo invertido: {seg_inv_max}s |
-| Pouso (IAS Final / Pico G Toque) | - | {ias_final} kt | {g_pouso} G | Limite Flape: 148 kt |
+{tab_t2}
+
+{sec_s['SEC2']}
 
 ## 3. PERFORMANCE DO MOTOR 1 (TORQUE, T5/ITT, NG E NH)
-| Parâmetro | Média | P95 | Máximo | Oscilação (Std) | Red Line |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Torque (lb.ft) | ... | ... | ... | ... | {l_tq_red} |
-| Temperatura T5 / ITT (ºC) | ... | ... | ... | ... | {l_itt_red} |
-| Gerador de Gás Ng (%) | ... | ... | ... | ... | {l_ng_red} |
-| Rotação da Hélice Nh (%) | ... | ... | ... | ... | {l_nh_red} |
+{tab_t3}
+
+{sec_s['SEC3']}
 
 ## 4. SISTEMA DE LUBRIFICAÇÃO (OILT E OILP EM REGIME)
-| Parâmetro | Mínimo | Média | Máximo | Faixa / Limite |
-| :--- | :--- | :--- | :--- | :--- |
-| Temperatura do Óleo - OilT (ºC) | - | ... | ... | Máx {l_oilt_red} ºC |
-| Pressão do Óleo - OilP (PSI) | ... | ... | ... | {l_oilp_min} a {l_oilp_red} PSI |
+{tab_t4}
+
+{sec_s['SEC4']}
 
 ## 5. AUDITORIA DE EXCEDÊNCIAS, MARGENS RESIDUAIS E PARECER FINAL
-| Evento / Excedência | Valor | Horário | Altitude (ft) | Velocidade (kt) | Condição |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| ... | ... | ... | ... | ... | ... |
-"""
+{tab_t5}
 
-                            texto_ia_solo = gerar_texto_ia(prompt)
+{sec_s['SEC5']}"""
                             st.session_state.obs_graficos = texto_ia_solo
                             st.session_state["_sync_solo_ia"] = True
                             mod_usado = st.session_state.get("ultimo_modelo_ia", "IA")
