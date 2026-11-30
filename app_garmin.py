@@ -116,14 +116,45 @@ html, body, [data-testid="stApp"], .stApp, [data-testid="stAppViewContainer"], [
 }}
 [data-testid="stHeader"] {{
     background-color: transparent !important;
+    z-index: 999990 !important;
 }}
-[data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"] {{
+[data-testid="stExpandSidebarButton"],
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="collapsedControl"] {{
     display: flex !important;
     visibility: visible !important;
+    opacity: 1 !important;
+    z-index: 999999 !important;
 }}
-[data-testid="stExpandSidebarButton"] svg, [data-testid="collapsedControl"] svg {{
-    fill: {t['txt_main']} !important;
+[data-testid="stExpandSidebarButton"],
+[data-testid="stSidebarCollapsedControl"] button,
+[data-testid="collapsedControl"] button {{
+    background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%) !important;
+    border: 1px solid #60a5fa !important;
+    border-radius: 8px !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    box-shadow: 0 2px 10px rgba(29, 78, 216, 0.45) !important;
+}}
+[data-testid="stExpandSidebarButton"] *,
+[data-testid="stSidebarCollapsedControl"] *,
+[data-testid="collapsedControl"] *,
+[data-testid="stExpandSidebarButton"] svg,
+[data-testid="stSidebarCollapsedControl"] svg,
+[data-testid="collapsedControl"] svg,
+[data-testid="stExpandSidebarButton"] span,
+[data-testid="stSidebarCollapsedControl"] span,
+[data-testid="collapsedControl"] span {{
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    fill: #ffffff !important;
+    opacity: 1 !important;
+}}
+[data-testid="stSidebarCollapseButton"] *,
+[data-testid="stSidebarHeader"] button * {{
     color: {t['txt_main']} !important;
+    -webkit-text-fill-color: {t['txt_main']} !important;
+    fill: {t['txt_main']} !important;
 }}
 .block-container {{
     padding-top: 2.2rem !important;
@@ -681,6 +712,7 @@ if st.session_state.usuario_logado is None:
 
                     if senha_correta:
                         st.session_state.usuario_logado = usuario_input
+                        st.session_state["_abrir_sidebar"] = True
                         st.rerun()
                     else:
                         st.error("Credenciais inválidas. Verifique seu ID e Senha.")
@@ -839,6 +871,35 @@ for _wk, _orig in [
 # ==========================================
 # 3. BARRA LATERAL (PAINEL DE COMANDO E INGESTÃO)
 # ==========================================
+if st.session_state.pop("_abrir_sidebar", False):
+    components.html("""
+    <script>
+    (function() {
+        function abrirSidebar() {
+            try {
+                const doc = window.parent.document;
+                const sb = doc.querySelector('section[data-testid="stSidebar"]');
+                if (sb && sb.getAttribute('aria-expanded') === 'true') return true;
+                const btn = doc.querySelector(
+                    '[data-testid="stExpandSidebarButton"] button, ' +
+                    'button[data-testid="stExpandSidebarButton"], ' +
+                    '[data-testid="stSidebarCollapsedControl"] button, ' +
+                    '[data-testid="collapsedControl"] button, ' +
+                    '[data-testid="stExpandSidebarButton"]'
+                );
+                if (btn) {
+                    btn.click();
+                    return true;
+                }
+            } catch (e) {}
+            return false;
+        }
+        [100, 300, 700, 1200].forEach(function(ms) {
+            setTimeout(abrirSidebar, ms);
+        });
+    })();
+    </script>
+    """, height=0)
 _nuvem_ativa = _obter_config_gist()[0] is not None
 _badge_nuvem = "<span style='color: #10b981; font-weight: 700;'>● Operacional (Nuvem)</span>" if _nuvem_ativa else "<span style='color: #10b981; font-weight: 700;'>● Operacional</span>"
 
