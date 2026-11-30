@@ -682,7 +682,15 @@ def sanitizar_bloco_ia(texto):
         if any(p in s_low for p in proibidos_meta):
             continue
         s = re.sub(r'(?i)t[ií]tulo\s+t[eé]cnico\s*[:–—-]\s*', '', s)
-        linhas_ok.append(s)
+        # Remove vazamento de nomes de tags internas (ex: "já descritos em [[SEC3]]")
+        s = re.sub(r'(?i),?\s*(?:já\s+descrit[oa]s?|conforme|detalhad[oa]s?)?\s*(?:em|na|no)\s*\[\[\s*(?:SEC\d+|SINTESE)\s*\]\]', '', s)
+        s = re.sub(r'\[\[\s*(?:SEC\d+|SINTESE)\s*\]\]', '', s, flags=re.IGNORECASE)
+        # Remove cláusulas finais de meta-comentário sobre manutenção
+        s = re.sub(r'(?i),?\s*sem necessidade de (?:inferir|sugerir|prescrever) manutenção(?:\s+adicional)?(?:\s+neste\s+(?:relatório|laudo))?', '', s)
+        s = re.sub(r'\s+([.,;:])', r'\1', s)
+        s = re.sub(r'\s{2,}', ' ', s).strip()
+        if s:
+            linhas_ok.append(s)
     return "\n".join(linhas_ok).strip()
 
 def extrair_secoes_ia(texto_bruto, tags, fallbacks=None):
@@ -2956,7 +2964,7 @@ if arquivos_up:
                                             if pd.isna(v): continue
                                             if red_v is not None and v > red_v: res.append(f"{nm}: Linha Vermelha")
                                             elif yel_v is not None and v > yel_v: res.append(f"{nm}: Arco Amarelo")
-                                        return " | ".join(res) if res else "Dentro do limite"
+                                        return " / ".join(res) if res else "Dentro do limite"
 
                                     tab_f1 = f"""| Métrica de Formação | Valor Registrado |
 | :--- | :--- |
@@ -3019,13 +3027,23 @@ Margens Ala:   Torque {_margem_f('E1 Torq ft lbs_ala', l_tq_red, 'lb.ft')} | T5 
 - PROIBIDO inventar correlações condicionais não medidas (ex.: não diga que o torque subiu X% quando a separação ficou <=50 m).
 - O Diferencial Vertical Absoluto é módulo (não indica quem voou mais alto); se o Ala teve menor torque médio com maior T5 médio, interprete como diferença de margem térmica intrínseca entre os dois motores.
 - Reporte TODAS as excedências de Arco Amarelo e Linha Vermelha sem jamais contradizê-las e sem prescrever manutenção ou revisões.
-- Retorne EXCLUSIVAMENTE estas 5 tags preenchidas (1 parágrafo denso em [[SINTESE]] e 3 tópicos curtos `* **Rótulo Real:** ...` em cada [[SEC1]]..[[SEC4]]):
+- NUNCA mencione os nomes das tags (`[[SEC1]]`, `[[SEC3]]`, etc.) dentro do texto.
+- Retorne EXCLUSIVAMENTE estas 5 tags preenchidas, respeitando estritamente o assunto de cada tag (1 parágrafo denso em `[[SINTESE]]` e 2 a 3 tópicos `* **Rótulo Real:** ...` em cada seção):
 
 [[SINTESE]]
+(Parágrafo executivo global: disciplina da formatura, diferença de carga de trabalho/oscilação entre Líder e Ala e todas as excedências.)
+
 [[SEC1]]
+(Comente EXCLUSIVAMENTE a Tabela 1: separação horizontal, distribuição <=50m / 50–150m / >150m, momento de maior afastamento e diferencial vertical.)
+
 [[SEC2]]
+(Comente EXCLUSIVAMENTE a Tabela 2: equivalência de Altitude, IAS, Força G, Pitch e Roll entre Líder e Ala.)
+
 [[SEC3]]
+(Comente EXCLUSIVAMENTE a Tabela 3: Torque, T5/ITT, Ng, Nh, OilT e oscilação Std de Líder vs. Ala.)
+
 [[SEC4]]
+(Comente EXCLUSIVAMENTE a Tabela 4: conformidade de limites, margens residuais e conclusão comparativa final.)
 """
                                     resp_form_raw = gerar_texto_ia(prompt_form)
                                     sec_f = extrair_secoes_ia(resp_form_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4"], fallbacks={
@@ -3400,7 +3418,7 @@ Margens Ala:   Torque {_margem_f('E1 Torq ft lbs_ala', l_tq_red, 'lb.ft')} | T5 
                                         if red_v is not None and v > red_v: st_l.append(f"{nm}: Excedido")
                                         elif min_v is not None and v < min_v: st_l.append(f"{nm}: Abaixo Mín.")
                                         elif yel_v is not None and v > yel_v: st_l.append(f"{nm}: Arco Amarelo")
-                                    return " | ".join(st_l) if st_l else "Dentro do limite"
+                                    return " / ".join(st_l) if st_l else "Dentro do limite"
 
                                 tab_tr1 = f"""| Parâmetro | Voo A | Voo B | Delta (B - A) |
 | :--- | :--- | :--- | :--- |
@@ -3465,13 +3483,23 @@ EXCEDÊNCIAS PRÉ-AUDITADAS:
 [TABELA 3 — LUBRIFICAÇÃO]
 {tab_tr3_p}
 
-Retorne EXCLUSIVAMENTE estas 5 tags preenchidas (1 parágrafo em [[SINTESE]] e 2 a 3 tópicos `* **Rótulo Real:** ...` em [[SEC1]]..[[SEC4]]):
+- NUNCA mencione nomes de tags (`[[SEC1]]`, etc.) dentro do texto.
+- Retorne EXCLUSIVAMENTE estas 5 tags preenchidas, respeitando o assunto exato de cada seção (1 parágrafo em `[[SINTESE]]` e 2 a 3 tópicos `* **Rótulo Real:** ...` em cada seção):
 
 [[SINTESE]]
+(Veredito executivo global alinhado à classificação pré-auditada e às excedências.)
+
 [[SEC1]]
+(Comente EXCLUSIVAMENTE a Tabela 1: equivalência de missão — Altitude, IAS e Força G entre Voo A e Voo B.)
+
 [[SEC2]]
+(Comente EXCLUSIVAMENTE as Tabelas da Seção 2: RPM, MAP, CHT, EGT, Spread e evolução individual dos 6 cilindros por banco.)
+
 [[SEC3]]
+(Comente EXCLUSIVAMENTE a Tabela 3: evolução de OilT e OilP em regime.)
+
 [[SEC4]]
+(Comente EXCLUSIVAMENTE a conformidade de limites e a conclusão final de tendência.)
 """
                                     resp_tr_raw = gerar_texto_ia(prompt_trend)
                                     sec_tr = extrair_secoes_ia(resp_tr_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4"])
@@ -3575,16 +3603,29 @@ Margens: T5 até {lim_itt:.0f} ºC -> Voo A {margem_itt_A} / Voo B {margem_itt_B
 
 === REGRAS RÍGIDAS ===
 - Se o veredito acima for ESTÁVEL (SEM DEGRADAÇÃO TERMODINÂMICA DO MOTOR), é ESTRITAMENTE PROIBIDO escrever "degradação acentuada", "desgaste progressivo" ou "deterioração termodinâmica". Separe sempre: (1) saúde intrínseca do motor (Iso-Torque estável) e (2) perfil de missão diferente + eventuais excedências operacionais (como Nh > 100%).
+- ATENÇÃO ÀS DUAS ALTITUDES: NUNCA misture a altitude média do voo inteiro (Tabela 1) com a altitude média na banda de Iso-Torque (Tabela 2) na mesma frase — cite claramente a qual delas se refere.
+- SINAIS DE EXCEDÊNCIA: Valores acima da Red Line são SEMPRE positivos (ex.: `103.4%` é `+3.4% acima da Red Line`, NUNCA `-3.4% acima`).
 - FÍSICA INVIOLÁVEL: Ar mais denso (altitude menor) REDUZ o Ng e T5 para um mesmo torque; variação de Ng/T5 no voo completo acompanhando variação de Torque e IAS decorre da DEMANDA DE POTÊNCIA DA MISSÃO.
-- NÃO escreva "Título Técnico", NÃO prescreva manutenção/monitoramento e NÃO adicione "Nota de integridade" ou "Recomendação de vigilância".
-- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas (1 parágrafo objetivo em [[SINTESE]] e 2 a 3 tópicos `* **Rótulo Real:** ...` em [[SEC1]]..[[SEC5]]):
+- NUNCA mencione nomes de tags (`[[SEC1]]`, `[[SEC3]]`, etc.) no texto, NÃO escreva "Título Técnico" e NÃO prescreva manutenção ou vigilância.
+- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas, respeitando RIGOROSAMENTE o assunto de cada tag (1 parágrafo objetivo em `[[SINTESE]]` e 2 a 3 tópicos `* **Rótulo Real:** ...` em cada seção):
 
 [[SINTESE]]
+(Parágrafo executivo global: saúde termodinâmica na banda de Iso-Torque, diferença de perfil de missão entre Voo A e Voo B e excedências operacionais de limites.)
+
 [[SEC1]]
+(Comente EXCLUSIVAMENTE a Tabela 1 — Equivalência de Missão: diferenças de Altitude MSL do voo inteiro, IAS média/máxima e carga G entre Voo A e Voo B.)
+
 [[SEC2]]
+(Comente EXCLUSIVAMENTE a Tabela 2 — Banda de Iso-Torque: variação de T5/ITT, Ng, Altitude na banda, Índice Térmico e Índice de Compressor para a mesma carga mecânica.)
+
 [[SEC3]]
+(Comente EXCLUSIVAMENTE a Tabela 3 — Performance Comparada do Motor Completo: Torque, T5/ITT, Ng, oscilações Std e picos de Nh com sinal correto `+` acima de 100%.)
+
 [[SEC4]]
+(Comente EXCLUSIVAMENTE a Tabela 4 — Sistema de Lubrificação: OilT e OilP em regime e margem até 99 ºC.)
+
 [[SEC5]]
+(Comente EXCLUSIVAMENTE a Tabela 5 — Conformidade de Limites e Conclusão Final: margens residuais de Torque/T5/Ng, violação de Nh e veredito consolidado sem citar nomes de tags.)
 """
                                     resp_tr_raw = gerar_texto_ia(prompt_trend)
                                     sec_tr = extrair_secoes_ia(resp_tr_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4", "SEC5"], fallbacks={
@@ -4652,15 +4693,26 @@ Margens: RPM {_margem_s(pico_rpm_c, l_rpm_red, 'RPM')} | MAP {_margem_s(pico_map
 === REGRAS RÍGIDAS ===
 - Em motor a pistão aspirado (IO-540), maior altitude REDUZ a pressão máxima de admissão (MAP) disponível; overspeed de RPM decorre de transientes de manobra/picada/governador.
 - Se Voo invertido = 0s e G mínimo > 0G, NÃO fale em "voo invertido".
-- Em [[SEC5]], aborde objetivamente: (a) cruzamento EGT × CHT descartando falha isolada de sonda; (b) concentração por banco (Esquerdo 2-4-6 vs Direito 1-3-5) e sobrecarga térmica no cilindro mais quente; (c) persistência no solo pós-pouso; (d) preservação dos cabeçotes (CHTs), lubrificação e elétrica; e (e) todas as excedências sem prescrever manutenção.
-- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas (1 parágrafo denso em [[SINTESE]], 2 a 3 tópicos `* **Rótulo Real:** ...` em [[SEC1]]..[[SEC4]], e 4 tópicos conclusivos em [[SEC5]]):
+- NUNCA mencione nomes de tags (`[[SEC1]]`, etc.), NÃO use separador de milhar com espaço (escreva `5000 ft`, não `5 000 ft`) e NÃO mencione manutenção (nem mesmo para dizer "sem necessidade de manutenção").
+- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas, respeitando RIGOROSAMENTE o assunto de cada tabela correspondente (1 parágrafo denso em `[[SINTESE]]`, 2 a 3 tópicos `* **Rótulo Real:** ...` em `[[SEC1]]`..`[[SEC4]]` e 3 a 4 tópicos conclusivos em `[[SEC5]]`):
 
 [[SINTESE]]
+(Parágrafo executivo global: veredito técnico das duas violações críticas, confirmação de perda real de combustão vs. sonda, persistência no solo e integridade de lubrificação/elétrica.)
+
 [[SEC1]]
+(Comente EXCLUSIVAMENTE a Tabela 1 — Cronologia, Perfil de Voo e Pouso: duração da missão, perfil de Altitude MSL e IAS, VSpd na fase da pane e coordenadas/elevação do toque.)
+
 [[SEC2]]
+(Comente EXCLUSIVAMENTE a Tabela 2 — Atitudes, Envelope G e Toque: carga G máxima acoplada, amplitude de Pitch/Roll sem voo invertido sustentado, IAS média na final vs. IAS no toque e pico G no toque.)
+
 [[SEC3]]
+(Comente EXCLUSIVAMENTE as Tabelas 3.1 e 3.2 — Motor IO-540 e 6 Cilindros: overspeed de RPM e margem de MAP/CHT, cruzamento EGT × CHT no cilindro afetado descartando erro de sonda, distribuição por banco Esquerdo 2-4-6 vs. Direito 1-3-5 e sobrecarga térmica relativa no cilindro mais quente.)
+
 [[SEC4]]
+(Comente EXCLUSIVAMENTE a Tabela 4 — Lubrificação, Combustível e Elétrica: OilT, OilP estabilizada, comportamento de FPres em voo/baixa potência e estabilidade do barramento elétrico.)
+
 [[SEC5]]
+(Comente EXCLUSIVAMENTE a Tabela 5 — Cronologia da Anomalia e Conclusões: sequência causal de início da pane até o toque, persistência na marcha lenta pós-pouso, auditoria de todas as excedências e conclusão técnica final.)
 """
                                 resp_s_raw = gerar_texto_ia(prompt)
                                 fb_sec5 = "\n".join([f"* {c}" for c in analise_6egt["conclusoes"]]) if analise_6egt else "* **Auditoria:** Parâmetros consolidados conforme tabelas acima."
@@ -4771,15 +4823,26 @@ Acoplamento Pico Torque: {snap_tq_max} | Acoplamento Pico T5: {snap_itt_max}
 
 === REGRAS RÍGIDAS ===
 - Se o VEREDITO acima indicar violação de Linha Vermelha (ex.: Nh > 100%), JAMAIS escreva "nenhum parâmetro ultrapassou a red line" ou "não resultaram em violação da red line".
-- PROIBIDO sugerir monitoramento de vibração, inspeções ou manutenção.
-- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas (1 parágrafo denso em [[SINTESE]] e 2 a 3 tópicos `* **Rótulo Real:** ...` em [[SEC1]]..[[SEC5]]):
+- PROIBIDO sugerir monitoramento de vibração, inspeções ou manutenção, e NUNCA mencione nomes de tags (`[[SEC1]]`, etc.) no texto.
+- Retorne EXCLUSIVAMENTE estas 6 tags preenchidas, respeitando RIGOROSAMENTE o assunto de cada tabela correspondente (1 parágrafo denso em `[[SINTESE]]` e 2 a 3 tópicos `* **Rótulo Real:** ...` em cada seção):
 
 [[SINTESE]]
+(Parágrafo executivo global: perfil operacional, estabilidade termodinâmica/estrutural, margens residuais do motor e todas as excedências separando solo vs. voo.)
+
 [[SEC1]]
+(Comente EXCLUSIVAMENTE a Tabela 1 — Cronologia e Perfil de Voo: duração, Altitude MSL média/máxima e regime de velocidade IAS média/P95/máxima.)
+
 [[SEC2]]
+(Comente EXCLUSIVAMENTE a Tabela 2 — Atitudes, Força G e Pouso: pico G acoplado, exposição >=3G/>=4G, atitudes Pitch/Roll e estabilidade do pouso.)
+
 [[SEC3]]
+(Comente EXCLUSIVAMENTE a Tabela 3 — Performance do Motor 1: acoplamento Torque × T5 × Ng, oscilações Std, margens residuais e eventual excedência de Nh.)
+
 [[SEC4]]
+(Comente EXCLUSIVAMENTE a Tabela 4 — Sistema de Lubrificação: OilT e OilP em regime Ng > 50% e margem até 99 ºC.)
+
 [[SEC5]]
+(Comente EXCLUSIVAMENTE a Tabela 5 — Auditoria de Excedências e Parecer Final: impacto técnico de cada evento Solo/Em Voo e veredito final coerente com o cabeçalho.)
 """
                                 resp_s_raw = gerar_texto_ia(prompt)
                                 sec_s = extrair_secoes_ia(resp_s_raw, ["SINTESE", "SEC1", "SEC2", "SEC3", "SEC4", "SEC5"], fallbacks={
