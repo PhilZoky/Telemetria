@@ -496,26 +496,26 @@ def salvar_json_nuvem(nome_arquivo, dados):
 PADRAO_API_KEY = ""
 
 SYSTEM_PROMPT_FDM = """Você é um Engenheiro Chefe de Ensaios em Voo e Especialista Sênior em Telemetria Aeronáutica (FDM) e Diagnóstico de Propulsão (Turboélices e Motores a Pistão).
-Seu padrão de entrega é o de um Laudo Técnico de Excelência: preciso, objetivo, causal, quantificado e livre de clichês.
+Seu padrão de entrega é o de um Laudo Técnico de Excelência: preciso, objetivo, causal, quantificado e 100% livre de contradições.
 
 REGRAS INVIOLÁVEIS DE RIGOR TÉCNICO:
-1. FIDELIDADE ABSOLUTA AOS DADOS: Use EXCLUSIVAMENTE os números, horários, coordenadas e eventos fornecidos no prompt. Nunca invente horários, clima, pressão barométrica (hPa), peso/toneladas ou leituras de sensores não informados.
-2. UNIDADES PERMITIDAS EXCLUSIVAMENTE: ft, kt, fpm, G, º (Pitch/Roll), lb.ft (Torque), ºC (T5/ITT e OilT Turbina), ºF (EGT, CHT e OilT Pistão), RPM, inHg (MAP), % (Ng e Nh), PSI (OilP e FPres), V (Volts), A (Amps), L ou L/h e m (metros na formatura).
+1. FIDELIDADE ABSOLUTA AOS DADOS: Use EXCLUSIVAMENTE os números, horários, coordenadas e eventos fornecidos no prompt. PROIBIDO inventar correlações condicionais não calculadas (ex.: jamais afirme que "quando a separação caiu abaixo de 50 m o torque subiu X%" se esse cruzamento não foi fornecido). Nunca invente clima, hPa, peso/toneladas ou sensores ausentes.
+2. UNIDADES PERMITIDAS EXCLUSIVAMENTE: ft, kt, fpm, G, º (Pitch/Roll), lb.ft (Torque), ºC (T5/ITT e OilT Turbina), ºF (EGT, CHT e OilT Pistão), RPM, inHg (MAP), % (Ng e Nh), PSI (OilP e FPres), V (Volts), A (Amps), L ou L/h e m (metros na formatura). Nunca misture unidades (ex.: jamais coloque "ft" depois de um horário).
 3. TERMOS PROIBIDOS: É estritamente proibido mencionar ou calcular kW, HP, potência elétrica, desempenho aeroelétrico, kg/s, toneladas, hPa ou OAT/temperatura ambiente.
-4. PROFUNDIDADE CAUSAL MULTI-SENSOR (PADRÃO DE EXCELÊNCIA):
-   - Nunca se limite a repetir em prosa os números da tabela. Explique a RELAÇÃO CAUSAL entre os parâmetros: demanda de potência (Torque / MAP / FPres) -> resposta termodinâmica e rotacional (T5/ITT, Ng, Nh ou EGT 1–6, CHT 1–6, RPM) -> efeito aerodinâmico/energético (Altitude, IAS, VSpd, Força G).
-   - Em motores a pistão (6 cilindros boxer Lycoming IO-540: Banco Esquerdo = cilindros pares 2, 4 e 6; Banco Direito = cilindros ímpares 1, 3 e 5), cruze SEMPRE EGT com CHT: queda simultânea de EGT e CHT confirma perda real de combustão (descartando falha isolada de sonda/termopar); avalie o Spread EGT, a transferência de carga térmica para os cilindros ativos e a persistência da assinatura no solo pós-pouso.
-   - Em turboélices (PT6A / T-27M), respeite rigorosamente a física atmosférica: ALTITUDE MENOR = AR MAIS DENSO (maior massa de ar, permitindo entregar o mesmo torque com MENOR T5/ITT e MENOR Ng); ALTITUDE MAIOR = AR MAIS RAREFEITO (menor densidade, exigindo MAIOR T5/ITT e MAIOR Ng para o mesmo torque). Jamais inverta essa relação em nenhuma frase.
-5. MARGENS QUANTIFICADAS E AUDITORIA IMPLACÁVEL:
-   - Sempre quantifique a margem residual até o limite (ex.: "margem de 163 lb.ft abaixo da Red Line de 1795 lb.ft") ou o valor exato da ultrapassagem (ex.: "+86 RPM acima da Red Line de 2700 RPM").
-   - Distinga sempre ocorrências NO SOLO (Vel: 0 kt) de ocorrências EM VOO.
-   - É ESTRITAMENTE PROIBIDO afirmar que o voo ou o motor operou "dentro dos limites operacionais" se houver qualquer excedência de Arco Amarelo, Linha Vermelha ou anomalia de cilindro listada.
-6. FRONTEIRA DE MANUTENÇÃO: NÃO prescreva ordens de serviço, troca de peças, desmontagem, boroscopia ou ações corretivas de manutenção. Limite-se à caracterização técnica de engenharia da assinatura observada na telemetria (ex.: perda de combustão vs. artefato de sensor, concentração por banco, sobrecarga térmica relativa, modulação de manete e tendência de eficiência).
-7. ESTILO EXECUTIVO E FORMATAÇÃO LIMPA:
-   - Escreva em português técnico claro, assertivo e conciso.
-   - PROIBIDO usar verbos de checklist genérico ("Avaliar", "Verificar", "Monitorar", "Identificar", "Confirmar que", "Recomenda-se acompanhamento genérico"). Escreva conclusões diretas no passado/presente sobre os fatos medidos.
-   - Estruture os tópicos interpretativos com título curto em negrito seguido da análise causal quantificada (ex.: "* **Margem Térmica de Turbina:** ...").
-   - Não repita seções, não use linhas '---', não use tags HTML (<br>) e não use emojis."""
+4. PROFUNDIDADE CAUSAL E FÍSICA AERONÁUTICA INVIOLÁVEL:
+   - Explique sempre a relação causal real: demanda de potência (Torque / MAP / FPres) -> resposta termodinâmica/rotacional (T5/ITT, Ng, Nh ou EGT 1–6, CHT 1–6, RPM) -> resposta energética/aerodinâmica (Altitude, IAS, VSpd, Força G).
+   - Em motores a pistão (Lycoming IO-540 boxer 6 cilindros: Banco Esquerdo = pares 2, 4, 6; Banco Direito = ímpares 1, 3, 5): cruze SEMPRE EGT com CHT (queda simultânea confirma perda real de combustão e descarta falha isolada de sonda); hélice de velocidade constante tem overspeed (>2700 RPM) associado a transientes de manobra/picada/governador, e NÃO a "densidade do ar exigindo mais torque".
+   - Em turboélices (PT6A / T-27M): ALTITUDE MENOR = AR MAIS DENSO (permite o mesmo torque com MENOR T5/ITT e MENOR Ng); ALTITUDE MAIOR = AR MAIS RAREFEITO (exige MAIOR T5/ITT e MAIOR Ng para o mesmo torque). Queda de Ng em voo de menor Torque médio e menor IAS é causada pela MENOR DEMANDA DE POTÊNCIA, nunca por "menor densidade do ar". Jamais inverta essa física em nenhuma frase.
+5. COERÊNCIA LÓGICA E AUDITORIA IMPLACÁVEL (ZERO AUTOCONTRADIÇÃO):
+   - Antes de redigir a síntese e o parecer final, valide contra o bloco de VEREDITO PRÉ-AUDITADO DE LIMITES: se existir QUALQUER item de LINHA VERMELHA (inclusive Nh > 100% ou RPM > 2700), é ESTRITAMENTE PROIBIDO escrever "nenhum parâmetro ultrapassou a red line", "não resultaram em violação da red line" ou "dentro dos limites operacionais".
+   - Sempre quantifique margens residuais (ex.: "163 lb.ft abaixo de 1795 lb.ft") ou ultrapassagens (ex.: "+2.0% acima de 100.0%").
+   - Distinga claramente eventos NO SOLO (Vel: 0 kt) de eventos EM VOO.
+6. FRONTEIRA DE MANUTENÇÃO E ZERO META-COMENTÁRIOS:
+   - PROIBIDO prescrever ou sugerir manutenção, inspeção mecânica, revisão, boroscopia, troca de peças ou frases como "monitoramento de vibração é recomendado", "recomendação de monitoramento", "indica necessidade de inspeção mecânica", "nota de integridade" ou "nenhuma suposição externa foi introduzida".
+7. FORMATO RÍGIDO DE TABELAS E ESTILO EXECUTIVO:
+   - Respeite EXATAMENTE a estrutura e a quantidade de colunas das tabelas do modelo (nunca expanda tabelas para 8 ou 9 colunas; se houver uma tabela pré-preenchida no prompt, copie-a integralmente).
+   - Estruture cada tópico interpretativo como `* **Título Técnico Curto:** análise causal quantificada.`
+   - Use apenas espaços e hifens normais (sem caracteres invisíveis), sem linhas '---', sem tags HTML (<br>) e sem emojis."""
 
 def obter_credencial_ia():
     try:
@@ -613,7 +613,10 @@ def gerar_texto_ia(prompt_texto):
             resp = requests.post(url, headers=headers, json=payload, timeout=60)
             if resp.status_code == 200:
                 st.session_state["ultimo_modelo_ia"] = mod
-                return resp.json()["choices"][0]["message"]["content"]
+                txt_out = resp.json()["choices"][0]["message"]["content"]
+                txt_out = re.sub(r'<think>.*?</think>', '', txt_out, flags=re.DOTALL).strip()
+                txt_out = txt_out.replace('\u202f', ' ').replace('\u00a0', ' ').replace('\u2011', '-')
+                return txt_out
             ultimo_erro_groq = f"Erro na Groq ({resp.status_code}) [{mod}]: {resp.text}"
 
         raise RuntimeError(ultimo_erro_groq)
@@ -631,7 +634,9 @@ def gerar_texto_ia(prompt_texto):
         resp = requests.post(url_key, headers={"Content-Type": "application/json"}, json=payload, timeout=60)
         if resp.status_code == 200:
             st.session_state["ultimo_modelo_ia"] = mod
-            return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            txt_out = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            txt_out = txt_out.replace('\u202f', ' ').replace('\u00a0', ' ').replace('\u2011', '-')
+            return txt_out
         if credencial.startswith("AQ."):
             url_bearer = f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent"
             headers_b = {"Content-Type": "application/json", "Authorization": f"Bearer {credencial}"}
@@ -815,12 +820,37 @@ def carregar_perfis():
     dados = ler_json_nuvem(ARQUIVO_PERFIS, lambda: json.loads(json.dumps(PERFIS_PADRAO)))
     if not isinstance(dados, dict) or not dados:
         dados = json.loads(json.dumps(PERFIS_PADRAO))
+    precisa_salvar = False
     for k_of in ["T-27M (Oficial)", "T-25M (Oficial)"]:
         if k_of not in dados:
             dados[k_of] = PERFIS_PADRAO[k_of].copy()
+            precisa_salvar = True
     for k_p, v_p in dados.items():
         if "tipo_motor" not in v_p:
             v_p["tipo_motor"] = "Pistão (6 Cilindros)" if "T-25" in k_p.upper() else "Turbina / Turboélice"
+    # Auto-saneamento do perfil oficial T-25M caso tenha herdado limites antigos em °C/PSI do T-27M na nuvem
+    p_t25 = dados.get("T-25M (Oficial)", {})
+    def _fval(d, k, pad):
+        try:
+            v = d.get(k, "")
+            return float(v) if str(v).strip() != "" else pad
+        except Exception:
+            return pad
+    if (
+        p_t25.get("tipo_motor") != "Pistão (6 Cilindros)"
+        or _fval(p_t25, "oilt_red", 0) < 150.0
+        or _fval(p_t25, "oilt_min_green", 0) < 50.0
+        or _fval(p_t25, "oilp_red", 0) < 100.0
+        or _fval(p_t25, "oilp_min_green", 99) > 30.0
+        or _fval(p_t25, "rpm_red", 0) < 2000.0
+    ):
+        dados["T-25M (Oficial)"] = PERFIS_PADRAO["T-25M (Oficial)"].copy()
+        precisa_salvar = True
+    if precisa_salvar:
+        try:
+            salvar_json_nuvem(ARQUIVO_PERFIS, dados)
+        except Exception:
+            pass
     # Mantém T-27M (Oficial) e T-25M (Oficial) sempre no topo do seletor
     ordenados = {}
     for k_of in ["T-27M (Oficial)", "T-25M (Oficial)"]:
@@ -1619,35 +1649,50 @@ def exibir_card_arcos(titulo, pico, red_line, yellow_line, min_green, unidade, f
     bg_badge = "rgba(16, 185, 129, 0.14)"
     status = "ARCO VERDE"
 
-    if red_line is None:
+    pico_invalido = (pico is None) or (isinstance(pico, (float, np.floating)) and (np.isnan(pico) or not np.isfinite(pico)))
+    try:
+        if not pico_invalido and pd.isna(pico):
+            pico_invalido = True
+    except Exception:
+        pass
+
+    if pico_invalido:
         cor = "#64748b"
         bg_badge = "rgba(100, 116, 139, 0.15)"
-        status = "SEM LIMITE"
+        status = "SEM SENSOR"
+        pico_str = "N/D"
+        limite_str = ("{"+formato+"}").format(red_line) if red_line is not None else 'N/A'
+        pct_barra = 0
     else:
-        if e_minimo:
-            if pico < red_line:
-                cor, bg_badge, status = "#ef4444", "rgba(239, 68, 68, 0.18)", "LINHA VERMELHA"
-            elif yellow_line is not None and pico <= yellow_line:
-                cor, bg_badge, status = "#f59e0b", "rgba(245, 158, 11, 0.18)", "ARCO AMARELO"
-            elif min_green is not None and pico < min_green:
-                cor, bg_badge, status = "#f59e0b", "rgba(245, 158, 11, 0.18)", "ARCO AMARELO"
+        pico = float(pico)
+        if red_line is None:
+            cor = "#64748b"
+            bg_badge = "rgba(100, 116, 139, 0.15)"
+            status = "SEM LIMITE"
         else:
-            if pico >= red_line:
-                cor, bg_badge, status = "#ef4444", "rgba(239, 68, 68, 0.18)", "LINHA VERMELHA"
-            elif yellow_line is not None and pico >= yellow_line:
-                cor, bg_badge, status = "#f59e0b", "rgba(245, 158, 11, 0.18)", "ARCO AMARELO"
-            elif min_green is not None and pico < min_green:
-                cor, bg_badge, status = "#f59e0b", "rgba(245, 158, 11, 0.18)", "ARCO AMARELO"
+            if e_minimo:
+                if pico < red_line:
+                    cor, bg_badge, status = "#ef4444", "rgba(239, 68, 68, 0.18)", "LINHA VERMELHA"
+                elif yellow_line is not None and pico <= yellow_line:
+                    cor, bg_badge, status = "#f59e0b", "rgba(245, 158, 11, 0.18)", "ARCO AMARELO"
+                elif min_green is not None and pico < min_green:
+                    cor, bg_badge, status = "#f59e0b", "rgba(245, 158, 11, 0.18)", "ARCO AMARELO"
+            else:
+                if pico >= red_line:
+                    cor, bg_badge, status = "#ef4444", "rgba(239, 68, 68, 0.18)", "LINHA VERMELHA"
+                elif yellow_line is not None and pico >= yellow_line:
+                    cor, bg_badge, status = "#f59e0b", "rgba(245, 158, 11, 0.18)", "ARCO AMARELO"
+                elif min_green is not None and pico < min_green:
+                    cor, bg_badge, status = "#f59e0b", "rgba(245, 158, 11, 0.18)", "ARCO AMARELO"
 
-    pico_str = ("{"+formato+"}").format(pico)
-    limite_str = ("{"+formato+"}").format(red_line) if red_line is not None else 'N/A'
+        pico_str = ("{"+formato+"}").format(pico)
+        limite_str = ("{"+formato+"}").format(red_line) if red_line is not None else 'N/A'
 
-    pct_barra = 50
-    if red_line is not None and red_line != 0:
-        if e_minimo:
-            pct_barra = min(100, max(8, int((abs(pico) / abs(red_line)) * 100)))
-        else:
-            pct_barra = min(100, max(8, int((pico / red_line) * 100)))
+        pct_barra = 50
+        if red_line is not None and red_line != 0:
+            ratio = (abs(pico) / abs(red_line)) if e_minimo else (pico / red_line)
+            if np.isfinite(ratio):
+                pct_barra = min(100, max(8, int(ratio * 100)))
 
     html = f"""
     <div style="background: {T['bg_card_grad']}; padding: 16px 18px; border-radius: 12px; border: 1px solid {T['border']}; border-top: 4px solid {cor}; margin-bottom: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); position: relative; overflow: hidden;">
@@ -2295,7 +2340,7 @@ def renderizar_markdown_no_word(doc, texto, cor_titulo=RGBColor(27, 54, 93)):
         p_esp = doc.add_paragraph()
         p_esp.paragraph_format.space_after = Pt(6)
 
-def gerar_docx_solo_editado(tempos_dict, alertas_texto, obs_dict, graficos_dict):
+def gerar_docx_solo_editado(tempos_dict, alertas_texto, obs_dict, graficos_dict, data_voo_str=None):
     doc = Document()
 
     section = doc.sections[0]
@@ -2340,10 +2385,11 @@ def gerar_docx_solo_editado(tempos_dict, alertas_texto, obs_dict, graficos_dict)
             cell.width = larguras[i]
             set_cell_margins(cell, top=80, bottom=80, left=120, right=120)
 
+    data_voo_real = data_voo_str if data_voo_str else datetime.now().strftime('%d/%m/%Y')
     dados_matriz = [
-        [f"**Aeronave/Perfil:** {projeto_atual}", f"**Data do Voo:** {datetime.now().strftime('%d/%m/%Y')}"],
+        [f"**Aeronave/Perfil:** {projeto_atual}", f"**Data do Voo:** {data_voo_real}"],
         [f"**Inspetor / Analista:** {st.session_state.nome_logado}", f"**Tempo de Voo:** {tempos_dict.get('t_voo', 'N/A')}"],
-        [f"**Acionamento:** {tempos_dict.get('acionamento', 'N/A')}", f"**Corte do Motor:** {tempos_dict.get('corte', 'N/A')}"]
+        [f"**Acionamento / Decolagem:** {tempos_dict.get('acionamento', 'N/A')} / {tempos_dict.get('decolagem', 'N/A')}", f"**Pouso / Corte:** {tempos_dict.get('pouso', 'N/A')} / {tempos_dict.get('corte', 'N/A')}"]
     ]
 
     for r_idx, linha in enumerate(dados_matriz):
@@ -2459,52 +2505,64 @@ def gerar_docx_solo_editado(tempos_dict, alertas_texto, obs_dict, graficos_dict)
     p_esp = doc.add_paragraph()
     p_esp.paragraph_format.space_before = Pt(20)
 
-    p_ass = doc.add_paragraph()
-    p_ass.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r_linha = p_ass.add_run("_____________________________________________________\n")
-    r_linha.bold = True
-    r_linha.font.color.rgb = COR_AZUL_FAB
-
-    r_nome = p_ass.add_run(f"{st.session_state.nome_logado}\n")
-    r_nome.bold = True
-    r_nome.font.size = Pt(10)
-    r_nome.font.color.rgb = COR_CINZA_TEXTO
-
-    r_cargo = p_ass.add_run("Inspetor de Telemetria e Manutenção Aeronáutica\nEsquadrão de Ensaio de Voo / FAB")
-    r_cargo.font.size = Pt(8.5)
-    r_cargo.font.color.rgb = RGBColor(100, 100, 100)
+    for txt_a, sz_a, bld_a, col_a, sp_a in [
+        ("_____________________________________________________", 10, True, COR_AZUL_FAB, 2),
+        (f"{st.session_state.nome_logado}", 10, True, COR_CINZA_TEXTO, 1),
+        ("Inspetor de Telemetria e Manutenção Aeronáutica", 8.5, False, RGBColor(100, 100, 100), 1),
+        ("Grupamento Logístico (GLOG-YS) / Academia da Força Aérea (AFA)", 8.5, False, RGBColor(100, 100, 100), 0),
+    ]:
+        p_a = doc.add_paragraph()
+        p_a.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_a.paragraph_format.space_before = Pt(0)
+        p_a.paragraph_format.space_after = Pt(sp_a)
+        r_a = p_a.add_run(txt_a)
+        r_a.bold = bld_a
+        r_a.font.size = Pt(sz_a)
+        r_a.font.color.rgb = col_a
 
     io_bytes = io.BytesIO()
     doc.save(io_bytes)
     return io_bytes.getvalue()
 
-def gerar_docx_formatura_editado(arq_lider, arq_ala, obs_dict, graficos_dict):
+def gerar_docx_formatura_editado(arq_lider, arq_ala, obs_dict, graficos_dict, data_voo_str=None):
     doc = Document()
+    section = doc.sections[0]
+    section.page_width, section.page_height = Cm(21.0), Cm(29.7)
+    section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Cm(2.0)
+
     COR_AZUL_FAB = RGBColor(27, 54, 93)
+    data_ref = data_voo_str if data_voo_str else datetime.now().strftime('%d/%m/%Y')
 
     titulo = doc.add_heading("RELATÓRIO TÁTICO DE FORMATURA", 0)
     titulo.alignment = 1
-    data_hoje = datetime.now().strftime('%d/%m/%Y')
-    doc.add_paragraph(f"Perfil: {projeto_atual} | Analista: {st.session_state.nome_logado} | Data: {data_hoje}").alignment = 1
+    doc.add_paragraph(f"Perfil: {projeto_atual} | Analista: {st.session_state.nome_logado} | Data do Voo: {data_ref}").alignment = 1
 
-    doc.add_heading("1. AERONAVES ENVOLVIDAS", level=1)
+    doc.add_heading("AERONAVES ENVOLVIDAS", level=1)
     adicionar_paragrafo_com_markdown(doc, f"**Aeronave Líder (Nº 1):** {arq_lider}")
     adicionar_paragrafo_com_markdown(doc, f"**Aeronave Ala (Nº 2):** {arq_ala}")
 
-    doc.add_heading("2. ANÁLISE TÉCNICA E PERFORMANCE DA FORMATURA", level=1)
     tem_obs = False
     for titulo_obs, texto in obs_dict.items():
-        if str(texto).strip() != "":
+        txt_s = str(texto).strip()
+        if txt_s:
             tem_obs = True
-            doc.add_heading(f"{titulo_obs}", level=2)
-            renderizar_markdown_no_word(doc, texto, COR_AZUL_FAB)
+            if not txt_s.startswith("#"):
+                doc.add_heading(f"{titulo_obs}", level=2)
+            renderizar_markdown_no_word(doc, txt_s, COR_AZUL_FAB)
     if not tem_obs:
         doc.add_paragraph("Nenhuma observação inserida no dossiê.")
 
     injetar_graficos_word(doc, graficos_dict)
 
-    doc.add_paragraph("\n\n____________________________________________").alignment = 1
-    doc.add_paragraph(f"{st.session_state.nome_logado} - Especialista em Telemetria").alignment = 1
+    p_esp = doc.add_paragraph()
+    p_esp.paragraph_format.space_before = Pt(18)
+    for txt_a, bld_a in [("____________________________________________", True), (f"{st.session_state.nome_logado} — Especialista em Telemetria", False)]:
+        pa = doc.add_paragraph()
+        pa.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        pa.paragraph_format.space_after = Pt(2)
+        ra = pa.add_run(txt_a)
+        ra.bold = bld_a
+        ra.font.color.rgb = COR_AZUL_FAB if bld_a else RGBColor(51, 51, 51)
 
     io_bytes = io.BytesIO()
     doc.save(io_bytes)
@@ -2512,55 +2570,84 @@ def gerar_docx_formatura_editado(arq_lider, arq_ala, obs_dict, graficos_dict):
 
 def gerar_docx_comparativo_editado(arq_a, arq_b, df_metricas, obs_dict, graficos_dict):
     doc = Document()
+    section = doc.sections[0]
+    section.page_width, section.page_height = Cm(21.0), Cm(29.7)
+    section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Cm(2.0)
+
     COR_AZUL_FAB = RGBColor(27, 54, 93)
+    COR_BRANCO = RGBColor(255, 255, 255)
+    COR_TEXTO = RGBColor(30, 41, 59)
 
     titulo = doc.add_heading("RELATÓRIO DE TREND MONITORING (PERFORMANCE E DEGRADAÇÃO)", 0)
     titulo.alignment = 1
-
     data_hoje = datetime.now().strftime('%d/%m/%Y')
-    doc.add_paragraph(f"Perfil: {projeto_atual} | Analista: {st.session_state.nome_logado} | Data: {data_hoje}").alignment = 1
+    doc.add_paragraph(f"Perfil: {projeto_atual} | Analista: {st.session_state.nome_logado} | Emissão: {data_hoje}").alignment = 1
 
-    doc.add_heading("1. VOOS AVALIADOS", level=1)
+    doc.add_heading("VOOS AVALIADOS", level=1)
     adicionar_paragrafo_com_markdown(doc, f"**Voo A (Referência / Baseline):** {arq_a}")
     adicionar_paragrafo_com_markdown(doc, f"**Voo B (Recente / Avaliado):** {arq_b}")
 
-    doc.add_heading("2. MATRIZ COMPARATIVA DE PICOS (DELTAS)", level=1)
-    table = doc.add_table(rows=1, cols=4)
-    table.style = 'Table Grid'
-    hdr_cells = table.rows[0].cells
-    hdr_cells[0].text = 'Parâmetro (Picos)'
-    hdr_cells[1].text = 'Voo A'
-    hdr_cells[2].text = 'Voo B'
-    hdr_cells[3].text = 'Variação (Delta)'
+    doc.add_heading("MATRIZ COMPARATIVA DE PICOS (DELTAS)", level=1)
+    table = doc.add_table(rows=1 + len(df_metricas), cols=4)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    _estilizar_bordas_tabela(table)
+    larg_m = [Cm(7.5), Cm(3.0), Cm(3.0), Cm(3.5)]
 
-    for _, row in df_metricas.iterrows():
-        row_cells = table.add_row().cells
-        row_cells[0].text = str(row['Parâmetro'])
-        row_cells[1].text = str(row['Voo A'])
-        row_cells[2].text = str(row['Voo B'])
-        row_cells[3].text = str(row['Variação (Delta)'])
+    trPr0 = table.rows[0]._tr.get_or_add_trPr()
+    trPr0.append(OxmlElement('w:tblHeader'))
+    for c_i, h_t in enumerate(['Parâmetro (Picos)', 'Voo A', 'Voo B', 'Variação (Delta)']):
+        cell = table.rows[0].cells[c_i]
+        cell.width = larg_m[c_i]
+        set_cell_background(cell, "1B365D")
+        set_cell_margins(cell, top=70, bottom=70, left=80, right=80)
+        _preencher_celula_formatada(cell, h_t, WD_ALIGN_PARAGRAPH.CENTER, COR_BRANCO, tamanho_pt=9.0, forcar_negrito=True)
 
-        texto_delta = str(row['Variação (Delta)'])
-        if "+" in texto_delta and ("Temp" in str(row['Parâmetro']) or "Torque" in str(row['Parâmetro'])):
-            row_cells[3].paragraphs[0].runs[0].font.color.rgb = RGBColor(220, 0, 0)
-        elif "-" in texto_delta and ("Temp" in str(row['Parâmetro']) or "Torque" in str(row['Parâmetro'])):
-            row_cells[3].paragraphs[0].runs[0].font.color.rgb = RGBColor(0, 150, 0)
+    for r_i, (_, row) in enumerate(df_metricas.iterrows(), start=1):
+        bg_r = "F0F4F8" if r_i % 2 == 0 else "FFFFFF"
+        vals_r = [str(row['Parâmetro']), str(row['Voo A']), str(row['Voo B']), str(row['Variação (Delta)'])]
+        texto_delta = vals_r[3]
+        for c_i, val in enumerate(vals_r):
+            cell = table.rows[r_i].cells[c_i]
+            cell.width = larg_m[c_i]
+            set_cell_background(cell, bg_r)
+            set_cell_margins(cell, top=60, bottom=60, left=80, right=80)
+            cor_c = COR_TEXTO
+            negr_c = False
+            if c_i == 3:
+                if "+" in texto_delta and ("Temp" in vals_r[0] or "Torque" in vals_r[0] or "Spread" in vals_r[0]):
+                    cor_c, negr_c = RGBColor(185, 28, 28), True
+                elif "-" in texto_delta and ("Temp" in vals_r[0] or "Torque" in vals_r[0] or "Spread" in vals_r[0]):
+                    cor_c, negr_c = RGBColor(21, 128, 61), True
+            alinh_c = WD_ALIGN_PARAGRAPH.LEFT if c_i == 0 else WD_ALIGN_PARAGRAPH.CENTER
+            _preencher_celula_formatada(cell, val, alinh_c, cor_c, tamanho_pt=8.8, forcar_negrito=negr_c)
 
-    doc.add_heading("3. ESTUDO DETALHADO DE PERFORMANCE E DEGRADAÇÃO", level=1)
+    p_sp = doc.add_paragraph()
+    p_sp.paragraph_format.space_after = Pt(6)
+
     tem_obs = False
     for titulo_obs, texto in obs_dict.items():
-        if str(texto).strip() != "":
+        txt_s = str(texto).strip()
+        if txt_s:
             tem_obs = True
-            doc.add_heading(f"{titulo_obs}", level=2)
-            renderizar_markdown_no_word(doc, texto, COR_AZUL_FAB)
+            if not txt_s.startswith("#"):
+                doc.add_heading(f"{titulo_obs}", level=2)
+            renderizar_markdown_no_word(doc, txt_s, COR_AZUL_FAB)
 
     if not tem_obs:
         doc.add_paragraph("Nenhuma observação inserida.")
 
     injetar_graficos_word(doc, graficos_dict)
 
-    doc.add_paragraph("\n\n____________________________________________").alignment = 1
-    doc.add_paragraph(f"{st.session_state.nome_logado} - Especialista em Telemetria").alignment = 1
+    p_esp = doc.add_paragraph()
+    p_esp.paragraph_format.space_before = Pt(18)
+    for txt_a, bld_a in [("____________________________________________", True), (f"{st.session_state.nome_logado} — Especialista em Telemetria", False)]:
+        pa = doc.add_paragraph()
+        pa.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        pa.paragraph_format.space_after = Pt(2)
+        ra = pa.add_run(txt_a)
+        ra.bold = bld_a
+        ra.font.color.rgb = COR_AZUL_FAB if bld_a else RGBColor(51, 51, 51)
 
     io_bytes = io.BytesIO()
     doc.save(io_bytes)
@@ -2837,9 +2924,11 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
 
 === DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
 - COPIE EXATAMENTE os títulos das seções (incluindo "VOO EM FORMATURA") e os valores pré-calculados da coluna "Diferença (Líder - Ala)" sem recalcular nem inverter sinais.
+- PROIBIDO INVENTAR CORRELAÇÕES NÃO MEDIDAS: Não afirme que o torque subiu X% "quando a separação ficou abaixo de 50 m", nem atribua o T5 médio maior do Ala a um diferencial vertical momentâneo (o Diferencial Vertical Absoluto é módulo e não indica qual aeronave voou mais alto; além disso, o Ala teve torque médio menor com T5 médio maior, caracterizando diferença intrínseca de margem térmica entre os dois motores).
+- COERÊNCIA DE LIMITES: Reporte TODAS as excedências pré-auditadas de Arco Amarelo e Linha Vermelha sem jamais contradizê-las. Não prescreva revisões de perfil ou ações de manutenção.
 - NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- Na abertura (SÍNTESE EXECUTIVA), entregue em 1 parágrafo denso e direto o veredito completo: disciplina de formação, qual aeronave absorveu maior carga propulsiva/térmica ou oscilação de manete (Std), e TODAS as excedências pré-auditadas.
-- Logo abaixo de cada tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal e quantificada (correlacionando separação x manobras x demanda de potência x margens até a Red Line). Nunca use frases genéricas nem verbos de checklist.
+- Na abertura (SÍNTESE EXECUTIVA), entregue em 1 parágrafo denso e direto o veredito completo: disciplina de formação, qual aeronave absorveu maior carga propulsiva/oscilação de manete (Std), diferença térmica entre os motores e TODAS as excedências pré-auditadas.
+- Logo abaixo de cada tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal e quantificada.
 - Na Seção 4, apresente uma tabela de conformidade de limites seguida do parecer técnico conclusivo.
 
 # ANÁLISE TÉCNICA DETALHADA DE VOO EM FORMATURA
@@ -2938,7 +3027,8 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
                         }
 
                         st.divider()
-                        docx_bytes_form_edit = gerar_docx_formatura_editado(lider_editado, ala_editado, obs_formatura_atual, graficos_form)
+                        data_voo_form = df_merge['Datetime'].iloc[0].strftime('%d/%m/%Y') if (not df_merge.empty and pd.notna(df_merge['Datetime'].iloc[0])) else None
+                        docx_bytes_form_edit = gerar_docx_formatura_editado(lider_editado, ala_editado, obs_formatura_atual, graficos_form, data_voo_str=data_voo_form)
                         st.download_button(label="EXPORTAR DOSSIÊ DE FORMATURA (.DOCX)", data=docx_bytes_form_edit, file_name="Dossie_Formatura.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
 
     # ---------------------------------------------------------
@@ -3006,7 +3096,15 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
                         add_metric(f"Temp T5/ITT Máx Motor {i} (ºC)", f"E{i} ITT")
                         add_metric(f"Ng Máx Motor {i} (%)", f"E{i} NG")
                         add_metric(f"Nh Máx Motor {i} (%)", f"E{i} NP %")
-                        add_metric(f"Temp Óleo Máx Motor {i} (ºC)", f"E{i} OilT_Celsius")
+                        col_ng_tr = f"E{i} NG"
+                        col_ot_tr = f"E{i} OilT_Celsius"
+                        if col_ot_tr in dfA.columns and col_ot_tr in dfB.columns:
+                            dA_ot = dfA[dfA[col_ng_tr] > 50] if (col_ng_tr in dfA.columns and (dfA[col_ng_tr] > 50).any()) else dfA
+                            dB_ot = dfB[dfB[col_ng_tr] > 50] if (col_ng_tr in dfB.columns and (dfB[col_ng_tr] > 50).any()) else dfB
+                            vA_ot, vB_ot = dA_ot[col_ot_tr].max(), dB_ot[col_ot_tr].max()
+                            if pd.notna(vA_ot) and pd.notna(vB_ot):
+                                d_ot = vB_ot - vA_ot
+                                df_metricas.loc[len(df_metricas)] = [f"Temp Óleo Máx Motor {i} (ºC)", f"{vA_ot:.1f}", f"{vB_ot:.1f}", f"{'+' if d_ot > 0 else ''}{d_ot:.1f}"]
 
                 fig_trend = None
 
@@ -3314,11 +3412,14 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
 - Excedências detectadas automaticamente:
 {txt_aud_trend}
 
-=== DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
-- NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números (use ";" para separar itens em células).
-- Inicie com a SÍNTESE EXECUTIVA DA TENDÊNCIA entregando de imediato a classificação (ESTÁVEL / DESVIO LEVE / DEGRADAÇÃO ACENTUADA), separando claramente o que é variação de perfil/altitude do que é saúde intrínseca do motor (Seção Quente e Compressor), e citando todas as excedências pré-auditadas.
-- RIGOR FÍSICO INVIOLÁVEL: Respeite estritamente o "FATO FÍSICO PRÉ-VALIDADO" da Seção 2 em TODAS as frases do documento. Altitude MENOR = ar MAIS DENSO; altitude MAIOR = ar MAIS RAREFEITO. Nunca se contradiga entre tópicos.
-- Abaixo de cada tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal quantificada (sem repetir números mecanicamente e sem prescrever manutenção ou ajustes mecânicos).
+=== FATOS FÍSICOS E REGRAS DE AUDITORIA INVIOLÁVEIS ===
+- VOO COMPLETO (Seção 3): Se o Ng médio e o Ng P95 caíram no Voo B acompanhando queda de Torque médio e IAS média, a causa é a MENOR DEMANDA DE POTÊNCIA no Voo B — JAMAIS atribua queda de Ng à "menor densidade do ar em altitude mais alta" (ar rarefeito AUMENTA Ng para o mesmo torque, nunca reduz!).
+- BANDA DE ISO-TORQUE (Seção 2): Respeite estritamente o "FATO FÍSICO PRÉ-VALIDADO" da Seção 2 em TODAS as frases do documento. Não confunda a altitude média do voo inteiro com a altitude média da banda de Iso-Torque.
+- FORMATO TRAVADO DAS TABELAS: Mantenha EXATAMENTE 6 colunas na tabela da Seção 3 (Parâmetro | Voo | Média | P95 | Máximo | Oscilação (Std)) com Voo A e Voo B em linhas separadas — NUNCA crie uma tabela horizontal de 9 colunas e NUNCA invente Nh P95 (use `-`).
+- PROIBIDO terminar com "Recomendação de monitoramento", "Nota de integridade" ou qualquer comentário sobre o processo de análise.
+- NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
+- Inicie com a SÍNTESE EXECUTIVA DA TENDÊNCIA entregando de imediato a classificação (ESTÁVEL / DESVIO LEVE / DEGRADAÇÃO ACENTUADA) e citando todas as excedências pré-auditadas.
+- Abaixo de cada tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal quantificada.
 
 # ESTUDO DETALHADO DE PERFORMANCE E DEGRADAÇÃO DE MOTOR (TREND MONITORING)
 ## SÍNTESE EXECUTIVA DA TENDÊNCIA
@@ -3430,6 +3531,14 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
         else:
             df = processar_dados(arquivos_up[0].getvalue(), e_pistao=e_pistao)
 
+            # Aviso preventivo se o CSV carregado não corresponder à arquitetura do perfil selecionado
+            tem_egt_valido = ('E1 EGT1' in df.columns and df['E1 EGT1'].dropna().gt(50).any())
+            tem_ng_valido = ('E1 NG' in df.columns and df['E1 NG'].dropna().gt(5).any())
+            if (not e_pistao) and tem_egt_valido and (not tem_ng_valido):
+                st.warning("Detectada telemetria de motor a pistão (6 EGTs/CHTs — padrão T-25M TXi), mas o perfil ativo na barra lateral é de Turbina. Selecione **T-25M (Oficial)** em *Perfil de Envelope* para a análise completa.")
+            elif e_pistao and tem_ng_valido and (not tem_egt_valido):
+                st.warning("Detectada telemetria de motor a turbina (Ng/ITT/Torque — padrão T-27M), mas o perfil ativo na barra lateral é de Pistão. Selecione **T-27M (Oficial)** em *Perfil de Envelope*.")
+
             max_g = df['NormAc'].max() if 'NormAc' in df.columns else 0
             min_g = df['NormAc'].min() if 'NormAc' in df.columns else 0
             alertas = []
@@ -3455,14 +3564,22 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
             if e_pistao:
                 df_mot_on_p = df[df['E1 RPM'] > 500] if ('E1 RPM' in df.columns and (df['E1 RPM'] > 500).any()) else df
                 df_voo_p = df[df['IAS'] > 45] if ('IAS' in df.columns and (df['IAS'] > 45).any()) else df_mot_on_p
+                # Para pressão mínima de óleo em pistão, desconsidera os 15s iniciais de partida/escorva no solo (RPM subindo)
+                if not df_mot_on_p.empty and 'Datetime' in df_mot_on_p.columns:
+                    t_part_p = df_mot_on_p['Datetime'].iloc[0]
+                    df_mot_estab_p = df_mot_on_p[df_mot_on_p['Datetime'] >= (t_part_p + pd.Timedelta(seconds=15))]
+                    if df_mot_estab_p.empty:
+                        df_mot_estab_p = df_mot_on_p
+                else:
+                    df_mot_estab_p = df_mot_on_p
 
-                max_rpm = df['E1 RPM'].max() if 'E1 RPM' in df.columns else 0
-                max_map = df['E1 MAP'].max() if 'E1 MAP' in df.columns else 0
-                max_cht = df['E1 CHT_Max'].max() if 'E1 CHT_Max' in df.columns else 0
+                max_rpm = df['E1 RPM'].max() if ('E1 RPM' in df.columns and not df['E1 RPM'].dropna().empty) else 0
+                max_map = df['E1 MAP'].max() if ('E1 MAP' in df.columns and not df['E1 MAP'].dropna().empty) else 0
+                max_cht = df['E1 CHT_Max'].max() if ('E1 CHT_Max' in df.columns and not df['E1 CHT_Max'].dropna().empty) else 0
                 max_oilt_f = df_mot_on_p['E1 OilT'].max() if ('E1 OilT' in df_mot_on_p.columns and not df_mot_on_p['E1 OilT'].dropna().empty) else 0
                 max_oilp_p = df_mot_on_p['E1 OilP'].max() if ('E1 OilP' in df_mot_on_p.columns and not df_mot_on_p['E1 OilP'].dropna().empty) else 0
-                min_oilp_p = df_mot_on_p['E1 OilP'].min() if ('E1 OilP' in df_mot_on_p.columns and not df_mot_on_p['E1 OilP'].dropna().empty) else 0
-                min_bus_v = df_mot_on_p['bus1volts'].min() if ('bus1volts' in df_mot_on_p.columns and not df_mot_on_p['bus1volts'].dropna().empty) else None
+                min_oilp_p = df_mot_estab_p['E1 OilP'].min() if ('E1 OilP' in df_mot_estab_p.columns and not df_mot_estab_p['E1 OilP'].dropna().empty) else 0
+                min_bus_v = df_mot_estab_p['bus1volts'].min() if ('bus1volts' in df_mot_estab_p.columns and not df_mot_estab_p['bus1volts'].dropna().empty) else None
 
                 if l_rpm_red is not None and max_rpm > l_rpm_red:
                     add_alerta_contexto('E1 RPM', max_rpm, f"[CRÍTICO] LINHA VERMELHA RPM (>{l_rpm_red:.0f} RPM): {max_rpm:.0f} RPM")
@@ -3478,7 +3595,7 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
                 if l_oilp_red is not None and max_oilp_p > l_oilp_red:
                     add_alerta_contexto('E1 OilP', max_oilp_p, f"[CRÍTICO] LINHA VERMELHA Pressão Óleo Máx (>{l_oilp_red:.0f} PSI): {max_oilp_p:.0f} PSI", df_mot_on_p)
                 if l_oilp_min is not None and min_oilp_p < l_oilp_min:
-                    add_alerta_contexto('E1 OilP', min_oilp_p, f"[CRÍTICO] LINHA VERMELHA Pressão Óleo Mín (<{l_oilp_min:.0f} PSI): {min_oilp_p:.0f} PSI", df_mot_on_p)
+                    add_alerta_contexto('E1 OilP', min_oilp_p, f"[CRÍTICO] LINHA VERMELHA Pressão Óleo Mín (<{l_oilp_min:.0f} PSI): {min_oilp_p:.0f} PSI", df_mot_estab_p)
                 if l_volt_min is not None and min_bus_v is not None and min_bus_v < l_volt_min:
                     add_alerta_contexto('bus1volts', min_bus_v, f"[CRÍTICO] TENSÃO BAIXA BARRAMENTO (<{l_volt_min:.1f} V): {min_bus_v:.1f} V", df_mot_on_p)
 
@@ -4045,9 +4162,9 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
                     cores_cil = ['#38bdf8', '#10b981', '#f59e0b', '#a855f7', '#fb7185', '#ef4444']
                     for cil in range(1, 7):
                         if f'E1 EGT{cil}' in df.columns:
-                            fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E1 EGT{cil}'], name=f"EGT {cil} (ºF)", line=dict(color=cores_cil[cil-1], width=1.8)), row=4, col=1)
+                            fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E1 EGT{cil}'], name=f"Cil. {cil} (EGT/CHT)", line=dict(color=cores_cil[cil-1], width=1.8)), row=4, col=1)
                         if f'E1 CHT{cil}' in df.columns:
-                            fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E1 CHT{cil}'], name=f"CHT {cil} (ºF)", line=dict(color=cores_cil[cil-1], width=1.8)), row=5, col=1)
+                            fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E1 CHT{cil}'], name=f"CHT {cil} (ºF)", line=dict(color=cores_cil[cil-1], width=1.8), showlegend=False), row=5, col=1)
                     if l_cht_red is not None: fig_dash.add_hline(y=l_cht_red, line_dash="dash", line_color="#ef4444", row=5, col=1)
 
                     if 'E1 FPres' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['E1 FPres'], name="Press. Comb. (PSI)", line=dict(color='#06b6d4', width=2)), row=6, col=1, secondary_y=False)
@@ -4229,6 +4346,17 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
                     pico_egt_c = df['E1 EGT_Max'].max() if 'E1 EGT_Max' in df.columns else 0
                     spread_egt_c = df_voo['E1 EGT_Spread'].max() if ('E1 EGT_Spread' in df_voo.columns and not df_voo['E1 EGT_Spread'].dropna().empty) else 0
 
+                    ias_toque_inst = _safe(df_voo.tail(1), 'IAS', 'min', '{:.0f}') if not df_voo.empty else "N/D"
+                    # Veredito explícito de Linha Vermelha para blindar a IA contra autocontradição
+                    alertas_red = [a for a in alertas if ("LINHA VERMELHA" in a or "[CRÍTICO]" in a)]
+                    alertas_yel = [a for a in alertas if "[ALERTA]" in a and a not in alertas_red]
+                    if alertas_red:
+                        veredito_red_ia = f"HOUVE {len(alertas_red)} VIOLAÇÃO(ÕES) CRÍTICA(S) / DE LINHA VERMELHA (É PROIBIDO escrever 'nenhum parâmetro ultrapassou a red line' ou 'dentro dos limites')."
+                    elif alertas_yel:
+                        veredito_red_ia = f"NÃO houve violação de Linha Vermelha, porém houve {len(alertas_yel)} incursão(ões) em Arco Amarelo."
+                    else:
+                        veredito_red_ia = "NENHUMA violação de Arco Amarelo ou Linha Vermelha detectada em todo o voo."
+
                     with st.spinner("Processando análise de excelência do perfil de voo, célula e motor..."):
                         try:
                             texto_alertas = "\n".join([f"- {a}" for a in alertas]) if alertas else "- Nenhuma excedência de arco amarelo ou vermelho registrada."
@@ -4284,16 +4412,21 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
 
                                 bloco_6egt_ia = analise_6egt["bloco_prompt_ia"] if analise_6egt is not None else "- Sem anomalia de assimetria de EGT detectada."
 
-                                if tem_pane_p:
-                                    modelo_tab_cils = """| Cilindro (Banco) | EGT Normal Méd/Máx (ºF) | EGT Pane Mín/Méd/Máx (ºF) | CHT Normal Méd/Máx (ºF) | CHT Pane Mín/Máx (ºF) | Diagnóstico na Fase da Pane |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Cilindro 1 (Dir.) | ... | ... | ... | ... | ... |
-| Cilindro 2 (Esq.) | ... | ... | ... | ... | ... |
-| Cilindro 3 (Dir.) | ... | ... | ... | ... | ... |
-| Cilindro 4 (Esq.) | ... | ... | ... | ... | ... |
-| Cilindro 5 (Dir.) | ... | ... | ... | ... | ... |
-| Cilindro 6 (Esq.) | ... | ... | ... | ... | ... |
-| Spread EGT (Máx-Mín) | ... | ... | - | - | ... |"""
+                                # Constrói a tabela exata Normal vs Pane para a IA copiar integralmente na Seção 3
+                                if tem_pane_p and analise_6egt is not None:
+                                    linhas_md_6c = [
+                                        "| Cilindro (Banco) | EGT Normal Méd/Máx (ºF) | EGT Pane Mín/Méd/Máx (ºF) | CHT Normal Méd/Máx (ºF) | CHT Pane Mín/Máx (ºF) | Diagnóstico na Fase da Pane |",
+                                        "| :--- | :--- | :--- | :--- | :--- | :--- |"
+                                    ]
+                                    for _, r_c6 in analise_6egt["df_resumo_cils"].iterrows():
+                                        nome_c6 = str(r_c6["Cilindro"])
+                                        if nome_c6.startswith("Cilindro "):
+                                            n_num = int(nome_c6.split()[-1])
+                                            nome_c6 = f"Cilindro {n_num} ({'Esq.' if n_num % 2 == 0 else 'Dir.'})"
+                                        linhas_md_6c.append(
+                                            f"| {nome_c6} | {r_c6['EGT Normal Méd/Máx (ºF)']} | {r_c6['EGT Pane Mín/Méd/Máx (ºF)']} | {r_c6['CHT Normal Méd/Máx (ºF)']} | {r_c6['CHT Pane Mín/Máx (ºF)']} | {r_c6['Diagnóstico Automático']} |"
+                                        )
+                                    modelo_tab_cils = "\n".join(linhas_md_6c)
                                     modelo_sec5 = """## 5. CRONOLOGIA DA ANOMALIA, EXCEDÊNCIAS E CONCLUSÕES TÉCNICAS
 | Hora | Marco / Evento | Alt (ft) | IAS (kt) | RPM | MAP (inHg) | FPres (PSI) | EGTs Destaque (ºF) | Spread (ºF) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -4328,7 +4461,7 @@ Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo abaixo da aerona
 - Rolagem Roll (º): Mínima {_safe(df_voo, 'Roll', 'min', '{:.1f}')}º | Máxima {_safe(df_voo, 'Roll', 'max', '{:.1f}')}º
 - Registros em Atitude Elevada (|Pitch| > 45º ou |Roll| > 60º): {amostras_acro} amostras
 - Força G (NormAc): Mínima {min_g:.2f}G | Média {_safe(df_voo, 'NormAc', 'mean', '{:.2f}')}G | Máxima +{max_g:.2f}G (Pico acoplado: {snap_g_max} | Limites: {l_g_min}G a +{l_g_max}G)
-- Aproximação Final e Pouso (últimas 60 amostras em voo): IAS média {ias_final} kt | Pico de Força G no toque {g_pouso}G
+- Aproximação Final (últimas 60 amostras em voo): IAS média {ias_final} kt | IAS no Instante do Toque: {ias_toque_inst} kt | Pico de Força G no toque: {g_pouso}G
 
 === 3. PARÂMETROS GLOBAIS DO MOTOR LYCOMING IO-540 E MARGENS ===
 - Rotação (RPM): Média {_safe(df_voo, 'E1 RPM', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 RPM', 'p95', '{:.0f}')} | Máximo {pico_rpm_c:.1f} ({_margem_s(pico_rpm_c, l_rpm_red, 'RPM')}) | Std {_safe(df_voo, 'E1 RPM', 'std', '{:.0f}')}
@@ -4343,19 +4476,24 @@ Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo abaixo da aerona
 
 === 4. SISTEMA DE LUBRIFICAÇÃO E ELÉTRICA (MOTOR EM REGIME RPM > 500) ===
 - Temperatura do Óleo - OilT (ºF): Média {_safe(df_mot, 'E1 OilT', 'mean', '{:.0f}')} ºF | Máxima {_safe(df_mot, 'E1 OilT', 'max', '{:.1f}')} ºF (Verde: {l_oilt_min}–{l_oilt_red} ºF | Red Line: {l_oilt_red} ºF)
-- Pressão do Óleo - OilP (PSI): Mínima em Voo {_safe(df_voo, 'E1 OilP', 'min', '{:.0f}')} PSI | Mínima em Regime {_safe(df_mot, 'E1 OilP', 'min', '{:.0f}')} PSI | Média {_safe(df_mot, 'E1 OilP', 'mean', '{:.0f}')} PSI | Máxima {_safe(df_mot, 'E1 OilP', 'max', '{:.0f}')} PSI (Verde: 60–90 PSI | Red Line: {l_oilp_min} / {l_oilp_red} PSI)
+- Pressão do Óleo - OilP (PSI): Mínima em Voo {_safe(df_voo, 'E1 OilP', 'min', '{:.0f}')} PSI | Mínima em Regime Estabilizado (após 15s da partida) {_safe(df_mot_estab_p, 'E1 OilP', 'min', '{:.0f}')} PSI | Média {_safe(df_mot_estab_p, 'E1 OilP', 'mean', '{:.0f}')} PSI | Máxima {_safe(df_mot_estab_p, 'E1 OilP', 'max', '{:.0f}')} PSI (Verde: 60–90 PSI | Red Line: {l_oilp_min} / {l_oilp_red} PSI)
 - Barramento Elétrico (Volts / Amps): Tensão Mínima {_safe(df_mot, 'bus1volts', 'min', '{:.1f}')} V | Média {_safe(df_mot, 'bus1volts', 'mean', '{:.1f}')} V | Corrente Alt Máx {_safe(df_mot, 'alt1amps', 'max', '{:.1f}')} A
 
 === 5. DIAGNÓSTICO AUTOMÁTICO DOS 6 EGTs / CHTs (VOO NORMAL VS. PANE E INSTANTES-CHAVE) ===
 {bloco_6egt_ia}
 {info_pos_pouso}
 
-=== 6. EXCEDÊNCIAS E ANOMALIAS PRÉ-AUDITADAS PELO SISTEMA ===
+=== 6. VEREDITO DE AUDITORIA E EXCEDÊNCIAS PRÉ-AUDITADAS ===
+- VEREDITO: {veredito_red_ia}
 {texto_alertas}
 
 === DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
 - NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- ABERTURA EXECUTIVA: Em `## SÍNTESE EXECUTIVA E DIAGNÓSTICO PRINCIPAL`, dê o veredito técnico completo já no primeiro parágrafo (deixando claro se houve apagamento total simultâneo ou perda específica de cilindro, o horário exato de início, qual cilindro/banco foi afetado, o comportamento secundário de outros cilindros, os picos de RPM acima da Red Line e o desfecho do pouso).
+- COPIE INTEGRALMENTE na Seção 3 a tabela dos 6 cilindros (Normal vs. Pane) fornecida abaixo, SEM remover colunas e SEM substituí-la por médias globais.
+- DIFERENCIE claramente "IAS Média na Final (últimos 60s)" de "IAS no Instante do Toque" na Seção 2.
+- FÍSICA DE HÉLICE CONSTANTE: Overspeed acima de 2700 RPM está associado a transientes de manobra/picada/regulação do governador — NUNCA diga que "a densidade do ar exigiu mais torque elevando a RPM".
+- ZERO PRESCRIÇÃO DE MANUTENÇÃO: Não encerre dizendo "indicando necessidade de inspeção mecânica" nem cite manutenção.
+- ABERTURA EXECUTIVA: Em `## SÍNTESE EXECUTIVA E DIAGNÓSTICO PRINCIPAL`, dê o veredito técnico completo já no primeiro parágrafo (deixando claro se houve apagamento total simultâneo ou perda específica de cilindro, o horário exato de início sem colocar unidade "ft" em horário, qual cilindro/banco foi afetado, o comportamento secundário de outros cilindros, os picos de RPM acima da Red Line e o desfecho do pouso).
 - Logo abaixo de CADA tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal profunda (jamais repita dados mecanicamente e jamais use verbos de checklist).
 - Na Seção 5, reconstrua a cronologia causal passo a passo (potência/MAP/FPres -> resposta dos 6 EGTs e CHTs -> perda ou manutenção de energia/altitude -> marcha lenta pós-pouso) e finalize com conclusões técnicas abordando explicitamente: (a) descarte ou confirmação de falha de sonda pelo cruzamento EGT × CHT; (b) distribuição por banco (Esquerdo 2-4-6 vs Direito 1-3-5) e sobrecarga térmica relativa nos cilindros ativos; (c) preservação dos cabeçotes (CHTs), lubrificação e barramento elétrico; e (d) todas as excedências pré-auditadas sem omitir nenhuma.
 
@@ -4376,7 +4514,7 @@ Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo abaixo da aerona
 | Força G (NormAc) | ... | ... | ... | {l_g_min}G a +{l_g_max}G |
 | Arfagem - Pitch (º) | ... | - | ... | Atitudes >45º: {amostras_acro} |
 | Rolagem - Roll (º) | ... | - | ... | Voo invertido: {seg_inv_max}s |
-| Pouso (IAS Final / Pico G Toque) | - | {ias_final} kt | {g_pouso} G | Arco Branco: 55-62 kt |
+| Pouso (IAS Toque / IAS Final 60s / Pico G) | {ias_toque_inst} kt | {ias_final} kt | {g_pouso} G | Arco Branco: 55-62 kt |
 
 ## 3. PERFORMANCE DO MOTOR LYCOMING IO-540 E DOS 6 CILINDROS
 | Parâmetro | Média | P95 | Máximo | Oscilação (Std) | Red Line |
@@ -4416,7 +4554,7 @@ Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo solo abaixo da a
 - Registros em Atitude Elevada (|Pitch| > 45º ou |Roll| > 60º): {amostras_acro} amostras
 - Força G (NormAc): Mínima {min_g:.2f}G | Média {_safe(df_voo, 'NormAc', 'mean', '{:.2f}')}G | Máxima +{max_g:.2f}G (Pico acoplado: {snap_g_max} | Limites: {l_g_min}G a +{l_g_max}G)
 - Exposição a Cargas G: {seg_g3} amostras >= +3.0G | {seg_g4} amostras >= +4.0G | Maior sequência em voo invertido (<-0.15G): {seg_inv_max}s
-- Aproximação Final e Pouso (últimas 60 amostras em voo): IAS média {ias_final} kt | Pico de Força G no toque {g_pouso}G
+- Aproximação Final (últimas 60 amostras em voo): IAS média {ias_final} kt | IAS no Instante do Toque: {ias_toque_inst} kt | Pico de Força G no toque: {g_pouso}G
 
 === 3. PARÂMETROS DO MOTOR 1, ACOPLAMENTO E MARGENS ===
 - Torque (lb.ft): Média {_safe(df_voo, 'E1 Torq ft lbs', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 Torq ft lbs', 'p95', '{:.0f}')} | Máximo {pico_tq:.0f} ({_margem_s(pico_tq, l_tq_red, 'lb.ft')}) | Std {_safe(df_voo, 'E1 Torq ft lbs', 'std', '{:.0f}')}
@@ -4430,13 +4568,16 @@ Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo solo abaixo da a
 - Temperatura do Óleo (OilT): Média {_safe(df_mot, 'E1 OilT_Celsius', 'mean', '{:.0f}')} ºC | Máxima {_safe(df_mot, 'E1 OilT_Celsius', 'max', '{:.0f}')} ºC (Red Line: {l_oilt_red} ºC)
 - Pressão do Óleo (OilP): Mínima {_safe(df_mot, 'E1 OilP', 'min', '{:.0f}')} PSI | Média {_safe(df_mot, 'E1 OilP', 'mean', '{:.0f}')} PSI | Máxima {_safe(df_mot, 'E1 OilP', 'max', '{:.0f}')} PSI (Faixa: {l_oilp_min} a {l_oilp_red} PSI)
 
-=== 5. EXCEDÊNCIAS PRÉ-AUDITADAS PELO SISTEMA ===
+=== 5. VEREDITO DE AUDITORIA E EXCEDÊNCIAS PRÉ-AUDITADAS ===
+- VEREDITO: {veredito_red_ia}
 {texto_alertas}
 
 === DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
 - NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
+- COERÊNCIA ABSOLUTA: Respeite o VEREDITO acima tanto na SÍNTESE EXECUTIVA quanto no PARECER FINAL. Se houve violação de Linha Vermelha (ex.: Nh > 100%), JAMAIS escreva "nenhum parâmetro ultrapassou a red line" ou "não resultaram em violação da red line".
+- PROIBIDO sugerir monitoramento de vibração, inspeções ou manutenção no Parecer Final.
 - ABERTURA EXECUTIVA: Em `## SÍNTESE EXECUTIVA DA MISSÃO`, entregue já no primeiro parágrafo o enquadramento técnico global do voo (perfil operacional, estabilidade termodinâmica/estrutural, margens residuais do motor e todas as excedências pré-auditadas separando solo vs. voo).
-- Logo abaixo de cada tabela (Seções 1 a 4), escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal quantificada (correlacionando altitude, velocidade, manobras, acoplamento Torque × T5 × Ng, oscilações Std e margens até a Red Line). Nunca use verbos de checklist.
+- Logo abaixo de cada tabela (Seções 1 a 4), escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal quantificada (correlacionando altitude, velocidade, manobras, acoplamento Torque × T5 × Ng, oscilações Std e margens até a Red Line).
 - Na Seção 5, apresente TODAS as excedências pré-auditadas em tabela (horário, altitude, velocidade, condição Solo/Em Voo e impacto técnico) e finalize com um parecer conclusivo objetivo.
 
 # ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE (SOLO)
@@ -4531,7 +4672,8 @@ Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo solo abaixo da a
                         graficos_solo["Zoom Técnico da Pane — 6 EGTs, 6 CHTs, RPM, MAP e FPres"] = fig_egt_zoom
 
                 st.divider()
-                docx_bytes_solo_editado = gerar_docx_solo_editado(tempos_editados, alertas_txt, obs_solo_atual, graficos_solo)
+                data_voo_solo = df['Datetime'].iloc[0].strftime('%d/%m/%Y') if (not df.empty and pd.notna(df['Datetime'].iloc[0])) else None
+                docx_bytes_solo_editado = gerar_docx_solo_editado(tempos_editados, alertas_txt, obs_solo_atual, graficos_solo, data_voo_str=data_voo_solo)
                 st.download_button(
                     label="BAIXAR RELATÓRIO TÉCNICO OFICIAL (.DOCX)",
                     data=docx_bytes_solo_editado,
