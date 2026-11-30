@@ -513,8 +513,10 @@ REGRAS INVIOLÁVEIS DE RIGOR TÉCNICO:
 6. FRONTEIRA DE MANUTENÇÃO E ZERO META-COMENTÁRIOS:
    - PROIBIDO prescrever ou sugerir manutenção, inspeção mecânica, revisão, boroscopia, troca de peças ou frases como "monitoramento de vibração é recomendado", "recomendação de monitoramento", "indica necessidade de inspeção mecânica", "nota de integridade" ou "nenhuma suposição externa foi introduzida".
 7. FORMATO RÍGIDO DE TABELAS E ESTILO EXECUTIVO:
-   - Respeite EXATAMENTE a estrutura e a quantidade de colunas das tabelas do modelo (nunca expanda tabelas para 8 ou 9 colunas; se houver uma tabela pré-preenchida no prompt, copie-a integralmente).
-   - Estruture cada tópico interpretativo como `* **Título Técnico Curto:** análise causal quantificada.`
+   - Respeite EXATAMENTE a estrutura, numeração e quantidade de colunas das tabelas do modelo (nunca expanda tabelas para 8 ou 9 colunas; se houver uma tabela pré-preenchida no prompt, copie-a integralmente).
+   - Inicie cada tópico interpretativo com um rótulo temático real em negrito (ex.: `* **Margem Térmica T5/ITT:** ...`, `* **Comportamento do Cilindro 6:** ...`). NUNCA escreva literalmente as palavras "Título Técnico".
+   - Se `Voo invertido` for `0s` e a Força G mínima for positiva (> 0G), NUNCA afirme que houve voo invertido sustentado (trata-se de manobras acrobáticas/alta atitude sob carga G positiva).
+   - Em motor a pistão aspirado (Lycoming IO-540), a altitude maior REDUZ a pressão atmosférica máxima disponível na admissão (MAP), nunca diga que "altitude alta exigiu aumento de MAP".
    - Use apenas espaços e hifens normais (sem caracteres invisíveis), sem linhas '---', sem tags HTML (<br>) e sem emojis."""
 
 def obter_credencial_ia():
@@ -608,9 +610,16 @@ def gerar_texto_ia(prompt_texto):
                     {"role": "user", "content": prompt_texto}
                 ],
                 "temperature": 0.15,
-                "max_tokens": 4096
+                "max_tokens": 8192
             }
-            resp = requests.post(url, headers=headers, json=payload, timeout=60)
+            if "gpt-oss" in mod.lower():
+                payload["reasoning_effort"] = "low"
+            resp = requests.post(url, headers=headers, json=payload, timeout=90)
+            if resp.status_code == 400:
+                # Fallback limpo caso o modelo não aceite reasoning_effort ou 8192 tokens
+                payload.pop("reasoning_effort", None)
+                payload["max_tokens"] = 4096
+                resp = requests.post(url, headers=headers, json=payload, timeout=90)
             if resp.status_code == 200:
                 st.session_state["ultimo_modelo_ia"] = mod
                 txt_out = resp.json()["choices"][0]["message"]["content"]
@@ -625,7 +634,7 @@ def gerar_texto_ia(prompt_texto):
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT_FDM}]},
         "contents": [{"parts": [{"text": prompt_texto}]}],
-        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 4096}
+        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 8192}
     }
     ultimo_erro = ""
 
@@ -2928,7 +2937,7 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
 - COERÊNCIA DE LIMITES: Reporte TODAS as excedências pré-auditadas de Arco Amarelo e Linha Vermelha sem jamais contradizê-las. Não prescreva revisões de perfil ou ações de manutenção.
 - NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
 - Na abertura (SÍNTESE EXECUTIVA), entregue em 1 parágrafo denso e direto o veredito completo: disciplina de formação, qual aeronave absorveu maior carga propulsiva/oscilação de manete (Std), diferença térmica entre os motores e TODAS as excedências pré-auditadas.
-- Logo abaixo de cada tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal e quantificada.
+- Logo abaixo de cada tabela, escreva de 3 a 4 tópicos concisos iniciados por subtítulo temático real em negrito (nunca escreva literalmente "Título Técnico") com interpretação causal e quantificada.
 - Na Seção 4, apresente uma tabela de conformidade de limites seguida do parecer técnico conclusivo.
 
 # ANÁLISE TÉCNICA DETALHADA DE VOO EM FORMATURA
@@ -3063,6 +3072,14 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
                 dfA['Minutos'] = calcular_minutos_voo(dfA)
                 dfB['Minutos'] = calcular_minutos_voo(dfB)
 
+                if not dfA.empty and not dfB.empty and pd.notna(dfA['Datetime'].iloc[0]) and pd.notna(dfB['Datetime'].iloc[0]):
+                    dt_a_0, dt_b_0 = dfA['Datetime'].iloc[0], dfB['Datetime'].iloc[0]
+                    if dt_b_0 < dt_a_0:
+                        st.warning(
+                            f"Atenção à ordem cronológica: **Voo A (Baseline)** é de **{dt_a_0.strftime('%d/%m/%Y')}** e **Voo B (Avaliado)** é de **{dt_b_0.strftime('%d/%m/%Y')}** (mais antigo). "
+                            f"Para Trend Monitoring cronológico, inverta os seletores acima colocando o voo mais antigo como **Voo A**."
+                        )
+
                 aba_resumo_comp, aba_graf_comp, aba_rel_comp = st.tabs([
                     "1. MATRIZ DE VARIAÇÃO (DELTAS)",
                     "2. CURVAS SOBREPOSTAS",
@@ -3192,6 +3209,8 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
                             return f"- {label}: Voo A = {fmt.format(vA)}{unit} | Voo B = {fmt.format(vB)}{unit} | Delta (B-A) = {sinal}{fmt.format(d)}{unit}{pct}"
 
                         bloco_isotorque = "- Dados de Torque insuficientes para comparação em banda de Iso-Torque."
+                        classif_tendencia_iso = "AVALIAR CONFORME EQUILÍBRIO TÉRMICO E EXCEDÊNCIAS"
+                        motivo_tendencia_iso = "Sem banda de Iso-Torque suficiente para diagnóstico termodinâmico normalizado."
                         if not e_pistao and 'E1 Torq ft lbs' in dfA_v.columns and 'E1 Torq ft lbs' in dfB_v.columns:
                             tq_a_s = dfA_v['E1 Torq ft lbs'].dropna()
                             tq_b_s = dfB_v['E1 Torq ft lbs'].dropna()
@@ -3231,6 +3250,26 @@ Produza um LAUDO TÉCNICO DE EXCELÊNCIA da missão em formatura ({projeto_atual
                                         f"- Índice de Demanda do Compressor (% de Ng por 1000 lb.ft): Voo A = {raz_ng_A:.2f} | Voo B = {raz_ng_B:.2f} | Delta = {(raz_ng_B - raz_ng_A):+.2f}"
                                         if not (np.isnan(raz_ng_A) or np.isnan(raz_ng_B)) else "- Índice de Demanda do Compressor: N/D"
                                     )
+
+                                    d_itt_iso = (ittB_iso - ittA_iso) if not (np.isnan(ittA_iso) or np.isnan(ittB_iso)) else 0.0
+                                    d_ng_iso = (ngB_iso - ngA_iso) if not (np.isnan(ngA_iso) or np.isnan(ngB_iso)) else 0.0
+                                    d_raz_itt = (raz_itt_B - raz_itt_A) if not (np.isnan(raz_itt_A) or np.isnan(raz_itt_B)) else 0.0
+                                    d_raz_ng = (raz_ng_B - raz_ng_A) if not (np.isnan(raz_ng_A) or np.isnan(raz_ng_B)) else 0.0
+
+                                    # Classificação objetiva baseada em saúde intrínseca (Iso-Torque), NUNCA em demanda de missão
+                                    if d_itt_iso >= 25.0 or d_raz_itt >= 20.0:
+                                        classif_tendencia_iso = "DEGRADAÇÃO ACENTUADA"
+                                        motivo_tendencia_iso = f"Na banda de Iso-Torque (mesma carga mecânica), T5/ITT subiu {d_itt_iso:+.1f} ºC e o Índice Térmico variou {d_raz_itt:+.1f} ºC/1000 lb.ft."
+                                    elif d_itt_iso >= 10.0 or d_raz_itt >= 8.0 or d_ng_iso >= 1.5:
+                                        classif_tendencia_iso = "DESVIO LEVE"
+                                        motivo_tendencia_iso = f"Na banda de Iso-Torque, houve elevação moderada de T5/ITT ({d_itt_iso:+.1f} ºC) ou Ng ({d_ng_iso:+.2f}%) para a mesma carga."
+                                    else:
+                                        classif_tendencia_iso = "ESTÁVEL (SEM DEGRADAÇÃO TERMODINÂMICA DO MOTOR)"
+                                        motivo_tendencia_iso = (
+                                            f"Na banda de Iso-Torque (mesma carga mecânica), T5/ITT variou apenas {d_itt_iso:+.1f} ºC, Ng variou {d_ng_iso:+.2f}%, "
+                                            f"Índice Térmico variou {d_raz_itt:+.1f} ºC/1000 lb.ft e Índice Compressor variou {d_raz_ng:+.2f} %/1000 lb.ft — comprovando ausência de degradação termodinâmica. "
+                                            f"Qualquer aumento nos valores médios do voo inteiro (Seção 3) decorre exclusivamente de perfil de missão mais exigente (maior IAS / menor altitude / manobras), e NÃO de degradação do motor."
+                                        )
 
                                     bloco_isotorque = f"""- Banda de Referência de Iso-Torque (Regime de Alta Potência): {low_tq:.0f} a {high_tq:.0f} lb.ft (Amostras: Voo A = {len(isoA)} | Voo B = {len(isoB)})
 {_cmp('Torque Médio dentro da Banda', 'E1 Torq ft lbs', 'mean', '{:.0f}', ' lb.ft', isoA, isoB)}
@@ -3319,7 +3358,7 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
 === DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
 - NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
 - Inicie com a SÍNTESE EXECUTIVA DA TENDÊNCIA dando veredito imediato (ESTÁVEL / DESVIO LEVE / DEGRADAÇÃO ACENTUADA), evolução do equilíbrio dos 6 cilindros (Spread EGT) e eventuais excedências.
-- Abaixo de cada tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal direta, comparando bancos (Esquerdo: 2-4-6 vs Direito: 1-3-5) e quantificando deltas e margens.
+- Abaixo de cada tabela, escreva de 3 a 4 tópicos concisos iniciados por subtítulo temático real em negrito (nunca escreva literalmente "Título Técnico") com interpretação causal direta, comparando bancos (Esquerdo: 2-4-6 vs Direito: 1-3-5) e quantificando deltas e margens.
 
 # ESTUDO DETALHADO DE PERFORMANCE E DEGRADAÇÃO — T-25M (TREND MONITORING)
 ## SÍNTESE EXECUTIVA DA TENDÊNCIA
@@ -3407,19 +3446,22 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
 {_cmp('Pressão Óleo Média', 'E1 OilP', 'mean', '{:.1f}', ' PSI', dfA_m, dfB_m)}
 {_cmp('Pressão Óleo Máxima', 'E1 OilP', 'max', '{:.0f}', ' PSI', dfA_m, dfB_m)}
 
-=== 4. LIMITES DO PERFIL ({projeto_atual}) E EXCEDÊNCIAS PRÉ-AUDITADAS ===
+=== 4. CLASSIFICAÇÃO PRÉ-AUDITADA DA TENDÊNCIA E EXCEDÊNCIAS ===
+- CLASSIFICAÇÃO OBRIGATÓRIA DE SAÚDE DO MOTOR (ISO-TORQUE): {classif_tendencia_iso}
+- JUSTIFICATIVA PRÉ-AUDITADA: {motivo_tendencia_iso}
 - Limites: Torque Red {l_tq_red} lb.ft | T5 Amarelo/Red {l_itt_yel}/{l_itt_red} ºC | Ng Amarelo/Red {l_ng_yel}/{l_ng_red}% | Nh Red {l_nh_red}% | OilT Red {l_oilt_red} ºC | OilP {l_oilp_min}–{l_oilp_red} PSI
 - Excedências detectadas automaticamente:
 {txt_aud_trend}
 
 === FATOS FÍSICOS E REGRAS DE AUDITORIA INVIOLÁVEIS ===
-- VOO COMPLETO (Seção 3): Se o Ng médio e o Ng P95 caíram no Voo B acompanhando queda de Torque médio e IAS média, a causa é a MENOR DEMANDA DE POTÊNCIA no Voo B — JAMAIS atribua queda de Ng à "menor densidade do ar em altitude mais alta" (ar rarefeito AUMENTA Ng para o mesmo torque, nunca reduz!).
-- BANDA DE ISO-TORQUE (Seção 2): Respeite estritamente o "FATO FÍSICO PRÉ-VALIDADO" da Seção 2 em TODAS as frases do documento. Não confunda a altitude média do voo inteiro com a altitude média da banda de Iso-Torque.
-- FORMATO TRAVADO DAS TABELAS: Mantenha EXATAMENTE 6 colunas na tabela da Seção 3 (Parâmetro | Voo | Média | P95 | Máximo | Oscilação (Std)) com Voo A e Voo B em linhas separadas — NUNCA crie uma tabela horizontal de 9 colunas e NUNCA invente Nh P95 (use `-`).
-- PROIBIDO terminar com "Recomendação de monitoramento", "Nota de integridade" ou qualquer comentário sobre o processo de análise.
+- CLASSIFICAÇÃO TRAVADA: Use OBRIGATORIAMENTE a classificação acima (`{classif_tendencia_iso}`). Se houver excedência de limite (ex.: Nh > 100%) mas a banda de Iso-Torque estiver estável, declare explicitamente que o motor está **ESTÁVEL termodinamicamente (sem degradação)** e destaque à parte a **excedência operacional de Nh**. JAMAIS classifique aumento de Torque/T5/Ng do voo completo (causado por perfil de missão mais exigente) como "degradação termodinâmica".
+- SINAIS EXATOS: Copie os sinais (`+` ou `-`) exatamente como estão na tabela Iso-Torque (se Delta T5 = `+1.5 ºC (+0.23%)`, nunca inverta para `-0.23%`).
+- FÍSICA DO NG E DENSIDADE: Ar mais denso (altitude menor) REDUZ o Ng necessário para um mesmo torque; se Ng médio subiu no Voo B junto com Torque e IAS maiores, a causa é exclusivamente a MAIOR DEMANDA DE POTÊNCIA da missão — nunca escreva "necessidade de manter torque em ar mais denso". Se Ng caiu junto com Torque e IAS menores, a causa é MENOR DEMANDA DE POTÊNCIA — nunca atribua queda de Ng a "ar rarefeito".
+- FORMATO TRAVADO DAS TABELAS: Mantenha EXATAMENTE 6 colunas na tabela da Seção 3 (Parâmetro | Voo | Média | P95 | Máximo | Oscilação (Std)) com Voo A e Voo B em linhas separadas — NUNCA crie 9 colunas e NUNCA invente Nh P95 (use `-`).
+- PROIBIDO escrever literalmente as palavras "Título Técnico" em qualquer tópico; use subtítulos reais em negrito (ex.: `* **Demanda de Torque:** ...`).
+- PROIBIDO terminar com "Recomendação de monitoramento", "Nota de integridade" ou comentários sobre o processo.
 - NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- Inicie com a SÍNTESE EXECUTIVA DA TENDÊNCIA entregando de imediato a classificação (ESTÁVEL / DESVIO LEVE / DEGRADAÇÃO ACENTUADA) e citando todas as excedências pré-auditadas.
-- Abaixo de cada tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal quantificada.
+- Abaixo de cada tabela, escreva de 3 a 4 tópicos curtos com interpretação causal quantificada.
 
 # ESTUDO DETALHADO DE PERFORMANCE E DEGRADAÇÃO DE MOTOR (TREND MONITORING)
 ## SÍNTESE EXECUTIVA DA TENDÊNCIA
@@ -4427,10 +4469,18 @@ Redija um LAUDO DE EXCELÊNCIA EM TREND MONITORING (PERFORMANCE E DEGRADAÇÃO D
                                             f"| {nome_c6} | {r_c6['EGT Normal Méd/Máx (ºF)']} | {r_c6['EGT Pane Mín/Méd/Máx (ºF)']} | {r_c6['CHT Normal Méd/Máx (ºF)']} | {r_c6['CHT Pane Mín/Máx (ºF)']} | {r_c6['Diagnóstico Automático']} |"
                                         )
                                     modelo_tab_cils = "\n".join(linhas_md_6c)
-                                    modelo_sec5 = """## 5. CRONOLOGIA DA ANOMALIA, EXCEDÊNCIAS E CONCLUSÕES TÉCNICAS
-| Hora | Marco / Evento | Alt (ft) | IAS (kt) | RPM | MAP (inHg) | FPres (PSI) | EGTs Destaque (ºF) | Spread (ºF) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| ... | ... | ... | ... | ... | ... | ... | ... | ... |"""
+                                    linhas_md_m = [
+                                        "## 5. CRONOLOGIA DA ANOMALIA, EXCEDÊNCIAS E CONCLUSÕES TÉCNICAS",
+                                        "| Hora | Marco / Evento | Alt (ft) | IAS (kt) | RPM | MAP | FPres | EGT4 / EGT5 / EGT6 (ºF) | Spread |",
+                                        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+                                    ]
+                                    if not analise_6egt["df_marcos"].empty:
+                                        for _, rm5 in analise_6egt["df_marcos"].iterrows():
+                                            eg_dest = f"{rm5.get('EGT4','-')} / {rm5.get('EGT5','-')} / {rm5.get('EGT6','-')}"
+                                            linhas_md_m.append(
+                                                f"| {rm5['Hora']} | {rm5['Marco / Evento']} | {rm5['Alt (ft)']} | {rm5['IAS (kt)']} | {rm5['RPM']} | {rm5['MAP']} | {rm5['FPres']} | {eg_dest} | {rm5['Spread']} |"
+                                            )
+                                    modelo_sec5 = "\n".join(linhas_md_m)
                                 else:
                                     modelo_tab_cils = """| Cilindro (Banco) | EGT Mín Voo (ºF) | EGT Média (ºF) | EGT Máxima (ºF) | CHT Média (ºF) | CHT Máxima (ºF) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -4489,12 +4539,12 @@ Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo abaixo da aerona
 
 === DIRETRIZES DE EXCELÊNCIA E FORMATO OBRIGATÓRIO ===
 - NÃO use linhas '---', tags HTML (<br>) ou separadores de milhar nos números.
-- COPIE INTEGRALMENTE na Seção 3 a tabela dos 6 cilindros (Normal vs. Pane) fornecida abaixo, SEM remover colunas e SEM substituí-la por médias globais.
+- MANTENHA EXATAMENTE a numeração das seções (`## 1.`, `## 2.`, `## 3.`, `## 4.`, `## 5.`) e COPIE INTEGRALMENTE as tabelas pré-preenchidas da Seção 3 (6 cilindros Normal vs. Pane) e da Seção 5 (Cronologia da Anomalia), sem cortar linhas e sem adicionar linhas vazias extras.
 - DIFERENCIE claramente "IAS Média na Final (últimos 60s)" de "IAS no Instante do Toque" na Seção 2.
-- FÍSICA DE HÉLICE CONSTANTE: Overspeed acima de 2700 RPM está associado a transientes de manobra/picada/regulação do governador — NUNCA diga que "a densidade do ar exigiu mais torque elevando a RPM".
-- ZERO PRESCRIÇÃO DE MANUTENÇÃO: Não encerre dizendo "indicando necessidade de inspeção mecânica" nem cite manutenção.
-- ABERTURA EXECUTIVA: Em `## SÍNTESE EXECUTIVA E DIAGNÓSTICO PRINCIPAL`, dê o veredito técnico completo já no primeiro parágrafo (deixando claro se houve apagamento total simultâneo ou perda específica de cilindro, o horário exato de início sem colocar unidade "ft" em horário, qual cilindro/banco foi afetado, o comportamento secundário de outros cilindros, os picos de RPM acima da Red Line e o desfecho do pouso).
-- Logo abaixo de CADA tabela, escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal profunda (jamais repita dados mecanicamente e jamais use verbos de checklist).
+- FÍSICA DE MOTOR ASPIRADO E HÉLICE CONSTANTE: (a) Overspeed > 2700 RPM decorre de transientes de manobra/picada/governador, nunca de densidade do ar; (b) em motor aspirado (Lycoming IO-540), maior altitude REDUZ a pressão máxima de admissão disponível (MAP), nunca diga que altitude alta "exigiu aumento de MAP"; (c) se `Voo invertido: 0s` e G mínimo > 0G, não afirme que houve períodos de voo invertido.
+- ZERO PRESCRIÇÃO DE MANUTENÇÃO: Não encerre citando manutenção ou inspeção mecânica.
+- ABERTURA EXECUTIVA: Em `## SÍNTESE EXECUTIVA E DIAGNÓSTICO PRINCIPAL`, dê o veredito técnico completo já no primeiro parágrafo (deixando claro se houve apagamento total simultâneo ou perda específica de cilindro, o horário exato de início, qual cilindro/banco foi afetado, o comportamento secundário de outros cilindros, os picos de RPM acima da Red Line e o desfecho do pouso).
+- Logo abaixo de CADA tabela, escreva de 2 a 3 tópicos concisos com subtítulo real em negrito (ex.: `* **Envelope Estrutural:** ...` — nunca escreva literalmente "Título Técnico").
 - Na Seção 5, reconstrua a cronologia causal passo a passo (potência/MAP/FPres -> resposta dos 6 EGTs e CHTs -> perda ou manutenção de energia/altitude -> marcha lenta pós-pouso) e finalize com conclusões técnicas abordando explicitamente: (a) descarte ou confirmação de falha de sonda pelo cruzamento EGT × CHT; (b) distribuição por banco (Esquerdo 2-4-6 vs Direito 1-3-5) e sobrecarga térmica relativa nos cilindros ativos; (c) preservação dos cabeçotes (CHTs), lubrificação e barramento elétrico; e (d) todas as excedências pré-auditadas sem omitir nenhuma.
 
 # ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE - T-25M (PISTÃO)
@@ -4577,7 +4627,7 @@ Elabore um PARECER TÉCNICO DE TELEMETRIA DE EXCELÊNCIA do voo solo abaixo da a
 - COERÊNCIA ABSOLUTA: Respeite o VEREDITO acima tanto na SÍNTESE EXECUTIVA quanto no PARECER FINAL. Se houve violação de Linha Vermelha (ex.: Nh > 100%), JAMAIS escreva "nenhum parâmetro ultrapassou a red line" ou "não resultaram em violação da red line".
 - PROIBIDO sugerir monitoramento de vibração, inspeções ou manutenção no Parecer Final.
 - ABERTURA EXECUTIVA: Em `## SÍNTESE EXECUTIVA DA MISSÃO`, entregue já no primeiro parágrafo o enquadramento técnico global do voo (perfil operacional, estabilidade termodinâmica/estrutural, margens residuais do motor e todas as excedências pré-auditadas separando solo vs. voo).
-- Logo abaixo de cada tabela (Seções 1 a 4), escreva de 3 a 4 tópicos (`* **Título Técnico:** ...`) com interpretação causal quantificada (correlacionando altitude, velocidade, manobras, acoplamento Torque × T5 × Ng, oscilações Std e margens até a Red Line).
+- Logo abaixo de cada tabela (Seções 1 a 4), escreva de 3 a 4 tópicos concisos iniciados por subtítulo temático real em negrito (nunca escreva literalmente "Título Técnico") com interpretação causal quantificada (correlacionando altitude, velocidade, manobras, acoplamento Torque × T5 × Ng, oscilações Std e margens até a Red Line).
 - Na Seção 5, apresente TODAS as excedências pré-auditadas em tabela (horário, altitude, velocidade, condição Solo/Em Voo e impacto técnico) e finalize com um parecer conclusivo objetivo.
 
 # ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE (SOLO)
