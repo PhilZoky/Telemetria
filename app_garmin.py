@@ -1252,7 +1252,7 @@ st.markdown(f"""
     <div>
         <div style="display: flex; align-items: center; gap: 10px;">
             <span style="background: #2563eb; color: #fff; font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 4px; letter-spacing: 1px;">GARMIN G1000 / G3000 / TXi</span>
-            <span style="color: {T['sub_header']}; font-size: 12px; font-family: 'JetBrains Mono', Consolas, monospace;">FDM ENGINE v4.0 • TACTICAL EDITION</span>
+            <span style="color: {T['sub_header']}; font-size: 12px; font-family: 'JetBrains Mono', Consolas, monospace;">FDM ENGINE v4.2 • HÍBRIDO AUDITADO</span>
         </div>
         <div style="margin: 6px 0 0 0; font-size: 26px; font-weight: 700; color: {T['txt_header']}; letter-spacing: -0.3px;">Centro de Telemetria e Inspetoria de Voo</div>
     </div>
@@ -3384,12 +3384,20 @@ Margens Ala:   Torque {_margem_f('E1 Torq ft lbs_ala', l_tq_red, 'lb.ft')} | T5 
                         itt_max_A, itt_max_B = _m(dfA, 'E1 ITT', 'max'), _m(dfB, 'E1 ITT', 'max')
                         ng_max_A, ng_max_B = _m(dfA, 'E1 NG', 'max'), _m(dfB, 'E1 NG', 'max')
 
+                        lim_tq = l_tq_red if l_tq_red is not None else 1795.0
                         lim_itt = l_itt_red if l_itt_red is not None else 790.0
                         lim_ng = l_ng_red if l_ng_red is not None else 101.5
+                        lim_oilt = l_oilt_red if l_oilt_red is not None else 99.0
+                        tq_max_A_m, tq_max_B_m = _m(dfA, 'E1 Torq ft lbs', 'max'), _m(dfB, 'E1 Torq ft lbs', 'max')
+                        oilt_max_A_m, oilt_max_B_m = _m(dfA_m, 'E1 OilT_Celsius', 'max'), _m(dfB_m, 'E1 OilT_Celsius', 'max')
+                        margem_tq_A = f"{lim_tq - tq_max_A_m:.0f} lb.ft" if not np.isnan(tq_max_A_m) else "N/D"
+                        margem_tq_B = f"{lim_tq - tq_max_B_m:.0f} lb.ft" if not np.isnan(tq_max_B_m) else "N/D"
                         margem_itt_A = f"{lim_itt - itt_max_A:.0f} ºC" if not np.isnan(itt_max_A) else "N/D"
                         margem_itt_B = f"{lim_itt - itt_max_B:.0f} ºC" if not np.isnan(itt_max_B) else "N/D"
                         margem_ng_A = f"{lim_ng - ng_max_A:.1f}%" if not np.isnan(ng_max_A) else "N/D"
                         margem_ng_B = f"{lim_ng - ng_max_B:.1f}%" if not np.isnan(ng_max_B) else "N/D"
+                        margem_oilt_A = f"{lim_oilt - oilt_max_A_m:.1f} ºC" if not np.isnan(oilt_max_A_m) else "N/D"
+                        margem_oilt_B = f"{lim_oilt - oilt_max_B_m:.1f} ºC" if not np.isnan(oilt_max_B_m) else "N/D"
 
                         durA = formatar_duracao(dfA_v['Datetime'].iloc[-1] - dfA_v['Datetime'].iloc[0]) if len(dfA_v) > 1 else "N/D"
                         durB = formatar_duracao(dfB_v['Datetime'].iloc[-1] - dfB_v['Datetime'].iloc[0]) if len(dfB_v) > 1 else "N/D"
@@ -3595,7 +3603,11 @@ Sua função é escrever EXCLUSIVAMENTE a interpretação técnica de engenharia
 {tab_tr2}
 [TABELA 3 — MOTOR COMPLETO]
 {tab_tr3}
-Margens: T5 até {lim_itt:.0f} ºC -> Voo A {margem_itt_A} / Voo B {margem_itt_B} | Ng até {lim_ng:.1f}% -> Voo A {margem_ng_A} / Voo B {margem_ng_B}
+Margens pré-calculadas (COPIE EXATAMENTE sem recalcular):
+- Torque até {lim_tq:.0f} lb.ft -> Voo A: {margem_tq_A} | Voo B: {margem_tq_B}
+- T5/ITT até {lim_itt:.0f} ºC -> Voo A: {margem_itt_A} | Voo B: {margem_itt_B}
+- Ng até {lim_ng:.1f}% -> Voo A: {margem_ng_A} | Voo B: {margem_ng_B}
+- OilT até {lim_oilt:.0f} ºC -> Voo A: {margem_oilt_A} | Voo B: {margem_oilt_B}
 [TABELA 4 — LUBRIFICAÇÃO]
 {tab_tr4}
 [TABELA 5 — LIMITES]
