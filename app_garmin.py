@@ -459,7 +459,7 @@ PADRAO_API_KEY = ""
 SYSTEM_PROMPT_FDM = """Você é um Engenheiro de Ensaios em Voo e Analista de Telemetria Aeronáutica (FDM).
 REGRAS INVIOLÁVEIS:
 1. USE APENAS OS DADOS FORNECIDOS NO PROMPT. Nunca invente horários, durações, clima, pressão atmosférica (hPa), peso/toneladas ou valores de sensores.
-2. UNIDADES PERMITIDAS EXCLUSIVAMENTE: ft, kt, G, º (graus de Pitch/Roll), lb.ft (Torque), ºC (T5/ITT e OilT), % (Ng e Nh), PSI (OilP) e m (metros na formatura).
+2. UNIDADES PERMITIDAS EXCLUSIVAMENTE: ft, kt, G, º (graus de Pitch/Roll), lb.ft (Torque), ºC (T5/ITT e OilT Turbina), ºF (EGT, CHT e OilT Pistão), RPM, inHg (MAP), % (Ng e Nh), PSI (OilP e FPres), V (Volts), A (Amps), L ou L/h e m (metros na formatura).
 3. ESTRITAMENTE PROIBIDO mencionar ou calcular: kW, HP, potência elétrica, desempenho aeroelétrico, kg/s, toneladas, hPa, OAT/temperatura ambiente ou qualquer parâmetro que não esteja nos dados enviados.
 4. NÃO sugira resolução de panes, troca de peças, boroscopia ou ações corretivas de manutenção. Descreva exclusivamente o voo, a aeronave e a performance entregue pelo motor.
 5. Escreva em português técnico correto e fluente, sem repetir seções, sem usar linhas '---' e sem usar emojis.
@@ -488,6 +488,23 @@ def gerar_parecer_contingencia(max_g, min_g, pico_tq, pico_itt, pico_ng, pico_nh
 * **Regime Termodinâmico:** Temperatura inter-turbinas (**T5/ITT**) atingiu pico de **{pico_itt:.0f} ºC**, acompanhada por rotação máxima do gerador de gás (**Ng**) de **{pico_ng:.1f}%**.
 
 ## 3. EVENTOS E EXCEDÊNCIAS REGISTRADAS
+{bloco_alertas}"""
+
+def gerar_parecer_contingencia_pistao(max_g, min_g, pico_rpm, pico_map, pico_cht, pico_egt, spread_egt, alertas):
+    """Gera análise descritiva estruturada automaticamente para motor a pistão (T-25M) caso esteja offline."""
+    status_geral = "OPERAÇÃO INTEGRAL DENTRO DO ENVELOPE NOMINAL" if not alertas else "REGISTRO DE EXCEDÊNCIA / ANOMALIA OPERACIONAL"
+    bloco_alertas = "\n".join([f"* {a}" for a in alertas]) if alertas else "* **Sem Ocorrências:** Todos os sensores de célula e motor mantiveram-se dentro dos limites previstos."
+
+    return f"""# ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE - T-25M (PISTÃO)
+## 1. PERFIL OPERACIONAL E SÍNTESE DO VOO
+* **Enquadramento Global:** **{status_geral}**
+* **Envelope Estrutural (Força G):** A aeronave operou entre fator de carga mínimo de **{min_g:.2f}G** e máximo de **+{max_g:.2f}G** durante a missão.
+
+## 2. PERFORMANCE DO MOTOR LYCOMING IO-540 (6 CILINDROS)
+* **Rotação e Admissão:** Pico registrado de **{pico_rpm:.0f} RPM** e pressão de admissão (**MAP**) máxima de **{pico_map:.1f} inHg**.
+* **Regime Térmico dos Cilindros:** Pico de **CHT** de **{pico_cht:.0f} ºF**, pico de **EGT** de **{pico_egt:.0f} ºF** e dispersão máxima entre cilindros (*Spread EGT*) de **{spread_egt:.0f} ºF**.
+
+## 3. EVENTOS, ANOMALIAS E EXCEDÊNCIAS REGISTRADAS
 {bloco_alertas}"""
 
 def gerar_texto_ia(prompt_texto):
@@ -701,6 +718,7 @@ ARQUIVO_PERFIS = f"perfis_{_user_safe}.json"
 
 PERFIS_PADRAO = {
     "T-27M (Oficial)": {
+        "tipo_motor": "Turbina / Turboélice",
         "tipo_aeronave": "Asa Fixa",
         "qtd_motores": 1,
         "g_max": 6.0, "g_min": -3.0,
@@ -711,7 +729,22 @@ PERFIS_PADRAO = {
         "oilt_red": 99.0, "oilt_min_green": 10.0,
         "oilp_red": 95.0, "oilp_min_green": 40.0
     },
+    "T-25M (Oficial)": {
+        "tipo_motor": "Pistão (6 Cilindros)",
+        "tipo_aeronave": "Asa Fixa",
+        "qtd_motores": 1,
+        "g_max": 6.0, "g_min": -3.0,
+        "rpm_red": 2700.0, "rpm_yel": 2700.0,
+        "map_red": 30.0, "map_yel": 30.0,
+        "cht_red": 475.0, "cht_yel": 435.0,
+        "egt_red": 1650.0, "egt_yel": 1550.0,
+        "oilt_red": 240.0, "oilt_min_green": 140.0,
+        "oilp_red": 101.0, "oilp_min_green": 25.0,
+        "fpres_red": 11.0, "fpres_min_green": 1.0,
+        "volt_min": 20.0
+    },
     "Multi-Motor (Padrão)": {
+        "tipo_motor": "Turbina / Turboélice",
         "tipo_aeronave": "Asa Fixa",
         "qtd_motores": 2,
         "g_max": 2.5, "g_min": 0.0,
@@ -728,8 +761,12 @@ def carregar_perfis():
     dados = ler_json_nuvem(ARQUIVO_PERFIS, lambda: json.loads(json.dumps(PERFIS_PADRAO)))
     if not isinstance(dados, dict) or not dados:
         dados = json.loads(json.dumps(PERFIS_PADRAO))
-    if "T-27M (Oficial)" not in dados:
-        dados["T-27M (Oficial)"] = PERFIS_PADRAO["T-27M (Oficial)"].copy()
+    for k_of in ["T-27M (Oficial)", "T-25M (Oficial)"]:
+        if k_of not in dados:
+            dados[k_of] = PERFIS_PADRAO[k_of].copy()
+    for k_p, v_p in dados.items():
+        if "tipo_motor" not in v_p:
+            v_p["tipo_motor"] = "Pistão (6 Cilindros)" if "T-25" in k_p.upper() else "Turbina / Turboélice"
     return dados
 
 def salvar_perfis(perfis):
@@ -824,18 +861,20 @@ elif "perfil_ativo_sel" in st.session_state and st.session_state["perfil_ativo_s
 projeto_atual = st.sidebar.selectbox("Perfil de Envelope:", lista_perfis, key="perfil_ativo_sel")
 p_dados = perfis_salvos[projeto_atual]
 
+tipo_motor = p_dados.get("tipo_motor", "Pistão (6 Cilindros)" if "T-25" in projeto_atual.upper() else "Turbina / Turboélice")
+e_pistao = (tipo_motor == "Pistão (6 Cilindros)")
 tipo_projeto = p_dados.get("tipo_aeronave", "Asa Fixa")
 qtd_motores_config = int(p_dados.get("qtd_motores", 1))
 
 st.sidebar.markdown(f"""
 <div style="display: flex; gap: 8px; margin-top: 6px; margin-bottom: 10px;">
     <div style="flex: 1; background: {T['bg_card']}; border: 1px solid {T['border']}; border-radius: 8px; padding: 8px 10px; text-align: center;">
-        <div style="font-size: 10px; color: {T['txt_sec']}; font-weight: 600; text-transform: uppercase;">Categoria</div>
-        <div style="font-size: 13px; font-weight: 700; color: {T['txt_main']}; margin-top: 2px;">{tipo_projeto}</div>
+        <div style="font-size: 10px; color: {T['txt_sec']}; font-weight: 600; text-transform: uppercase;">Arquitetura</div>
+        <div style="font-size: 12px; font-weight: 700; color: {T['txt_main']}; margin-top: 2px;">{"Pistão 6 Cil." if e_pistao else tipo_projeto}</div>
     </div>
     <div style="flex: 1; background: {T['bg_card']}; border: 1px solid {T['border']}; border-radius: 8px; padding: 8px 10px; text-align: center;">
         <div style="font-size: 10px; color: {T['txt_sec']}; font-weight: 600; text-transform: uppercase;">Propulsão</div>
-        <div style="font-size: 13px; font-weight: 700; color: {T['accent']}; margin-top: 2px;">{qtd_motores_config} Motor(es)</div>
+        <div style="font-size: 12px; font-weight: 700; color: {T['accent']}; margin-top: 2px;">{qtd_motores_config} Motor(es)</div>
     </div>
 </div>
 """, unsafe_allow_html=True)
@@ -864,6 +903,7 @@ st.sidebar.markdown("---")
 
 with st.sidebar.expander("Cadastrar Nova Aeronave", expanded=False):
     novo_projeto = st.text_input("Designação da Aeronave:", key="cad_anv_nome").strip()
+    novo_tipo_mot = st.selectbox("Padrão de Motorização:", ["Turbina / Turboélice", "Pistão (6 Cilindros)"], key="cad_anv_tmot")
     nova_classe = st.selectbox("Categoria:", ["Asa Fixa", "Asa Rotativa"], key="cad_anv_classe")
     qtd_mot_novo = st.number_input("Nº de Motores:", min_value=1, max_value=6, value=1, key="cad_anv_mot")
     if st.button("Salvar Novo Perfil", use_container_width=True):
@@ -872,24 +912,19 @@ with st.sidebar.expander("Cadastrar Nova Aeronave", expanded=False):
         elif novo_projeto in perfis_salvos:
             st.warning("Já existe um perfil com esse nome.")
         else:
-            perfis_salvos[novo_projeto] = {
-                "tipo_aeronave": nova_classe,
-                "qtd_motores": int(qtd_mot_novo),
-                "g_max": 6.0, "g_min": -3.0,
-                "tq_red": 1795.0, "tq_yel": 1795.0,
-                "itt_red": 790.0, "itt_yel": 740.0,
-                "ng_red": 101.5, "ng_yel": 100.0,
-                "nh_red": 100.0, "nh_yel": 100.0,
-                "oilt_red": 99.0, "oilt_min_green": 10.0,
-                "oilp_red": 95.0, "oilp_min_green": 40.0
-            }
+            base_modelo = "T-25M (Oficial)" if novo_tipo_mot == "Pistão (6 Cilindros)" else "T-27M (Oficial)"
+            novo_dict = PERFIS_PADRAO[base_modelo].copy()
+            novo_dict["tipo_motor"] = novo_tipo_mot
+            novo_dict["tipo_aeronave"] = nova_classe
+            novo_dict["qtd_motores"] = int(qtd_mot_novo)
+            perfis_salvos[novo_projeto] = novo_dict
             salvar_perfis(perfis_salvos)
             st.session_state["_proximo_perfil"] = novo_projeto
             st.rerun()
 
 with st.sidebar.expander("Editar / Excluir Perfil Ativo", expanded=False):
     st.caption("Renomeie, ajuste limites ou exclua o perfil selecionado acima.")
-    e_perfil_oficial = (projeto_atual == "T-27M (Oficial)")
+    e_perfil_oficial = projeto_atual in ["T-27M (Oficial)", "T-25M (Oficial)"]
 
     nome_editado = st.text_input(
         "Nome do Perfil:",
@@ -913,8 +948,8 @@ with st.sidebar.expander("Editar / Excluir Perfil Ativo", expanded=False):
     )
     st.markdown("---")
 
-    def ler_limite(label, chave):
-        val_ini = p_dados.get(chave, "")
+    def ler_limite(label, chave, default_val=""):
+        val_ini = p_dados.get(chave, default_val)
         val = st.text_input(
             label,
             value="" if val_ini is None else str(val_ini),
@@ -927,18 +962,38 @@ with st.sidebar.expander("Editar / Excluir Perfil Ativo", expanded=False):
 
     l_g_max = ler_limite("Força G Máxima (+)", "g_max")
     l_g_min = ler_limite("Força G Mínima (-)", "g_min")
-    l_tq_red = ler_limite("Torque Red Line", "tq_red")
-    l_tq_yel = ler_limite("Torque Início Arco Amarelo", "tq_yel")
-    l_ng_red = ler_limite("Ng Red Line", "ng_red")
-    l_ng_yel = ler_limite("Ng Início Arco Amarelo", "ng_yel")
-    l_nh_red = ler_limite("Nh Red Line", "nh_red")
-    l_nh_yel = ler_limite("Nh Início Arco Amarelo", "nh_yel")
-    l_itt_red = ler_limite("T5 / ITT Red Line", "itt_red")
-    l_itt_yel = ler_limite("T5 / ITT Início Arco Amarelo", "itt_yel")
-    l_oilt_red = ler_limite("Temp Óleo Red Line", "oilt_red")
-    l_oilt_min = ler_limite("Temp Óleo Mínima (Arco Verde)", "oilt_min_green")
-    l_oilp_red = ler_limite("Pressão Óleo Red Line", "oilp_red")
-    l_oilp_min = ler_limite("Pressão Óleo Mínima (Luz Press Óleo)", "oilp_min_green")
+
+    if e_pistao:
+        l_rpm_red = ler_limite("RPM Red Line (Máx)", "rpm_red", 2700.0)
+        l_rpm_yel = ler_limite("RPM Início Arco Amarelo", "rpm_yel", 2700.0)
+        l_map_red = ler_limite("MAP Red Line (inHg)", "map_red", 30.0)
+        l_map_yel = ler_limite("MAP Início Arco Amarelo (inHg)", "map_yel", 30.0)
+        l_cht_red = ler_limite("CHT Red Line (ºF)", "cht_red", 475.0)
+        l_cht_yel = ler_limite("CHT Início Arco Amarelo (ºF)", "cht_yel", 435.0)
+        l_egt_red = ler_limite("EGT Máx Referência (ºF)", "egt_red", 1650.0)
+        l_egt_yel = ler_limite("EGT Alerta Alto (ºF)", "egt_yel", 1550.0)
+        l_oilt_red = ler_limite("Temp Óleo Red Line (ºF)", "oilt_red", 240.0)
+        l_oilt_min = ler_limite("Temp Óleo Mínima Arco Verde (ºF)", "oilt_min_green", 140.0)
+        l_oilp_red = ler_limite("Pressão Óleo Red Line Máx (PSI)", "oilp_red", 101.0)
+        l_oilp_min = ler_limite("Pressão Óleo Mínima (PSI)", "oilp_min_green", 25.0)
+        l_fpres_red = ler_limite("Pressão Combustível Máx (PSI)", "fpres_red", 11.0)
+        l_fpres_min = ler_limite("Pressão Combustível Mín Voo (PSI)", "fpres_min_green", 1.0)
+        l_volt_min = ler_limite("Tensão Mínima Barramento (V)", "volt_min", 20.0)
+        l_tq_red = l_tq_yel = l_ng_red = l_ng_yel = l_nh_red = l_nh_yel = l_itt_red = l_itt_yel = None
+    else:
+        l_tq_red = ler_limite("Torque Red Line", "tq_red")
+        l_tq_yel = ler_limite("Torque Início Arco Amarelo", "tq_yel")
+        l_ng_red = ler_limite("Ng Red Line", "ng_red")
+        l_ng_yel = ler_limite("Ng Início Arco Amarelo", "ng_yel")
+        l_nh_red = ler_limite("Nh Red Line", "nh_red")
+        l_nh_yel = ler_limite("Nh Início Arco Amarelo", "nh_yel")
+        l_itt_red = ler_limite("T5 / ITT Red Line", "itt_red")
+        l_itt_yel = ler_limite("T5 / ITT Início Arco Amarelo", "itt_yel")
+        l_oilt_red = ler_limite("Temp Óleo Red Line", "oilt_red")
+        l_oilt_min = ler_limite("Temp Óleo Mínima (Arco Verde)", "oilt_min_green")
+        l_oilp_red = ler_limite("Pressão Óleo Red Line", "oilp_red")
+        l_oilp_min = ler_limite("Pressão Óleo Mínima (Luz Press Óleo)", "oilp_min_green")
+        l_rpm_red = l_rpm_yel = l_map_red = l_map_yel = l_cht_red = l_cht_yel = l_egt_red = l_egt_yel = l_fpres_red = l_fpres_min = l_volt_min = None
 
     if st.button("Salvar Alterações do Perfil", use_container_width=True, key="btn_salvar_perfil"):
         nome_destino = projeto_atual if e_perfil_oficial else nome_editado
@@ -948,23 +1003,32 @@ with st.sidebar.expander("Editar / Excluir Perfil Ativo", expanded=False):
             st.warning(f"Já existe um perfil chamado '{nome_destino}'.")
         else:
             dados_novos = {
+                "tipo_motor": tipo_motor,
                 "tipo_aeronave": novo_tipo_aeronave,
                 "qtd_motores": int(nova_qtd_mot),
                 "g_max": l_g_max,
                 "g_min": l_g_min,
-                "tq_red": l_tq_red,
-                "tq_yel": l_tq_yel,
-                "itt_red": l_itt_red,
-                "itt_yel": l_itt_yel,
-                "ng_red": l_ng_red,
-                "ng_yel": l_ng_yel,
-                "nh_red": l_nh_red,
-                "nh_yel": l_nh_yel,
                 "oilt_red": l_oilt_red,
                 "oilt_min_green": l_oilt_min,
                 "oilp_red": l_oilp_red,
                 "oilp_min_green": l_oilp_min
             }
+            if e_pistao:
+                dados_novos.update({
+                    "rpm_red": l_rpm_red, "rpm_yel": l_rpm_yel,
+                    "map_red": l_map_red, "map_yel": l_map_yel,
+                    "cht_red": l_cht_red, "cht_yel": l_cht_yel,
+                    "egt_red": l_egt_red, "egt_yel": l_egt_yel,
+                    "fpres_red": l_fpres_red, "fpres_min_green": l_fpres_min,
+                    "volt_min": l_volt_min
+                })
+            else:
+                dados_novos.update({
+                    "tq_red": l_tq_red, "tq_yel": l_tq_yel,
+                    "itt_red": l_itt_red, "itt_yel": l_itt_yel,
+                    "ng_red": l_ng_red, "ng_yel": l_ng_yel,
+                    "nh_red": l_nh_red, "nh_yel": l_nh_yel
+                })
             dados_novos = {k: (v if v is not None else "") for k, v in dados_novos.items()}
             if nome_destino != projeto_atual:
                 del perfis_salvos[projeto_atual]
@@ -975,7 +1039,7 @@ with st.sidebar.expander("Editar / Excluir Perfil Ativo", expanded=False):
 
     st.markdown("---")
     if e_perfil_oficial:
-        st.caption("O perfil padrão T-27M (Oficial) é protegido e não pode ser excluído.")
+        st.caption("Os perfis oficiais T-27M e T-25M são protegidos e não podem ser excluídos.")
     else:
         conf_del = st.checkbox(
             f"Confirmar exclusão de '{projeto_atual}'",
@@ -1000,7 +1064,7 @@ st.markdown(f"""
 <div style="background: {T['bg_header']}; border: 1px solid {T['border']}; border-bottom: 3px solid #3b82f6; border-radius: 12px; padding: 18px 24px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.12);">
     <div>
         <div style="display: flex; align-items: center; gap: 10px;">
-            <span style="background: #2563eb; color: #fff; font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 4px; letter-spacing: 1px;">GARMIN G1000 / G3000</span>
+            <span style="background: #2563eb; color: #fff; font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 4px; letter-spacing: 1px;">GARMIN G1000 / G3000 / TXi</span>
             <span style="color: {T['sub_header']}; font-size: 12px; font-family: 'JetBrains Mono', Consolas, monospace;">FDM ENGINE v4.0 • TACTICAL EDITION</span>
         </div>
         <div style="margin: 6px 0 0 0; font-size: 26px; font-weight: 700; color: {T['txt_header']}; letter-spacing: -0.3px;">Centro de Telemetria e Inspetoria de Voo</div>
@@ -1028,7 +1092,7 @@ def formatar_duracao(td):
     return f"{horas:02d}:{minutos:02d}:{segundos:02d}"
 
 @st.cache_data
-def processar_dados(file_bytes):
+def processar_dados(file_bytes, e_pistao=False):
     df = pd.read_csv(io.BytesIO(file_bytes), skiprows=2, low_memory=False)
     df.columns = df.columns.str.strip()
 
@@ -1043,23 +1107,50 @@ def processar_dados(file_bytes):
         df['Datetime'] = pd.to_datetime(df['Lcl Time'], errors='coerce')
 
     colunas_numericas = [
-        'AltMSL', 'IAS', 'Pitch', 'Roll', 'NormAc', 'LatAc',
-        'Latitude', 'Longitude'
+        'AltMSL', 'AltB', 'IAS', 'GndSpd', 'VSpd', 'Pitch', 'Roll', 'NormAc', 'LatAc',
+        'Latitude', 'Longitude', 'volt1', 'volt2', 'bus1volts', 'bus2volts',
+        'amp1', 'amp2', 'alt1amps', 'alt2amps',
+        'FQtyL', 'FQtyC', 'FQtyR', 'FQtyAux1', 'FQtyAux2'
     ]
 
     for i in range(1, 7):
         colunas_numericas.extend([
             f'E{i} Torq ft lbs', f'E{i} ITT', f'E{i} NP %',
-            f'E{i} NG', f'E{i} FFlow', f'E{i} OilP', f'E{i} OilT'
+            f'E{i} NG', f'E{i} FFlow', f'E{i} FPres', f'E{i} OilP', f'E{i} OilT',
+            f'E{i} MAP', f'E{i} RPM', f'E{i} %Pwr', f'E{i} PEGT'
         ])
+        for cil in range(1, 7):
+            colunas_numericas.extend([f'E{i} EGT{cil}', f'E{i} CHT{cil}'])
 
     for col in colunas_numericas:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors='coerce')
 
+    # Normaliza NormAc do GDU TXi (aceleração incremental com 0.0G no solo) para Fator de Carga total (1.0G)
+    if 'NormAc' in df.columns and 'IAS' in df.columns:
+        solo_g = df[df['IAS'] < 5]['NormAc'].dropna()
+        if not solo_g.empty and -0.25 <= solo_g.median() <= 0.25:
+            df['NormAc'] = df['NormAc'] + 1.0
+
     for i in range(1, 7):
         if f'E{i} OilT' in df.columns:
             df[f'E{i} OilT_Celsius'] = (df[f'E{i} OilT'] - 32) / 1.8
+        if f'E{i} FFlow' in df.columns:
+            df[f'E{i} FFlow_LPH'] = df[f'E{i} FFlow'] * 3.78541
+        egt_cols = [f'E{i} EGT{c}' for c in range(1, 7) if f'E{i} EGT{c}' in df.columns]
+        if egt_cols:
+            df[f'E{i} EGT_Max'] = df[egt_cols].max(axis=1)
+            df[f'E{i} EGT_Min'] = df[egt_cols].min(axis=1)
+            df[f'E{i} EGT_Mean'] = df[egt_cols].mean(axis=1)
+            df[f'E{i} EGT_Spread'] = df[f'E{i} EGT_Max'] - df[f'E{i} EGT_Min']
+        cht_cols = [f'E{i} CHT{c}' for c in range(1, 7) if f'E{i} CHT{c}' in df.columns]
+        if cht_cols:
+            df[f'E{i} CHT_Max'] = df[cht_cols].max(axis=1)
+            df[f'E{i} CHT_Mean'] = df[cht_cols].mean(axis=1)
+
+    for tq_col in ['FQtyL', 'FQtyR', 'FQtyAux1', 'FQtyAux2']:
+        if tq_col in df.columns:
+            df[f'{tq_col}_LT'] = df[tq_col] * 3.78541
 
     df = df.dropna(subset=['Datetime']).sort_values('Datetime')
     return df
@@ -1200,7 +1291,8 @@ def render_html_table(df_formatted, height=420):
 def exibir_tabela_grande(df_view):
     traducao = {
         'Lcl Time': 'Hora Local', 'AltMSL': 'Altitude (ft)', 'IAS': 'Velocidade (kt)',
-        'NormAc': 'Força G', 'Pitch': 'Arfagem (º)', 'Roll': 'Rolagem (º)'
+        'NormAc': 'Força G', 'Pitch': 'Arfagem (º)', 'Roll': 'Rolagem (º)',
+        'bus1volts': 'Bus (V)', 'alt1amps': 'Alt (A)'
     }
     for i in range(1, 7):
         traducao[f'E{i} Torq ft lbs'] = f'Torque M{i} (Lbs)'
@@ -1208,13 +1300,23 @@ def exibir_tabela_grande(df_view):
         traducao[f'E{i} NG'] = f'Ng M{i} (%)'
         traducao[f'E{i} NP %'] = f'Nh M{i} (%)'
         traducao[f'E{i} OilT_Celsius'] = f'T.Óleo M{i} (ºC)'
+        traducao[f'E{i} OilT'] = f'T.Óleo M{i} (ºF)'
         traducao[f'E{i} OilP'] = f'P.Óleo M{i} (PSI)'
+        traducao[f'E{i} RPM'] = f'RPM M{i}'
+        traducao[f'E{i} MAP'] = f'MAP M{i} (inHg)'
+        traducao[f'E{i} FPres'] = f'P.Comb M{i} (PSI)'
+        traducao[f'E{i} EGT_Max'] = f'EGT Máx (ºF)'
+        traducao[f'E{i} EGT_Spread'] = f'Spread EGT (ºF)'
+        traducao[f'E{i} CHT_Max'] = f'CHT Máx (ºF)'
+        for c in range(1, 7):
+            traducao[f'E{i} EGT{c}'] = f'EGT{c} (ºF)'
+            traducao[f'E{i} CHT{c}'] = f'CHT{c} (ºF)'
 
     df_traduzido = df_view.rename(columns=traducao)
     for col in df_traduzido.columns:
-        if 'Altitude' in col or 'Torque' in col or 'ITT' in col or 'T.Óleo' in col or 'P.Óleo' in col:
+        if any(k in col for k in ['Altitude', 'Torque', 'ITT', 'T.Óleo', 'P.Óleo', 'RPM', 'EGT', 'CHT']):
             df_traduzido[col] = df_traduzido[col].apply(lambda x: f"{x:.0f}" if pd.notnull(x) else "-")
-        elif 'Velocidade' in col or 'Ng' in col or 'Nh' in col or 'Arfagem' in col or 'Rolagem' in col:
+        elif any(k in col for k in ['Velocidade', 'Ng', 'Nh', 'Arfagem', 'Rolagem', 'MAP', 'P.Comb', 'Bus', 'Alt (A)']):
             df_traduzido[col] = df_traduzido[col].apply(lambda x: f"{x:.1f}" if pd.notnull(x) else "-")
         elif 'Força G' in col:
             df_traduzido[col] = df_traduzido[col].apply(lambda x: f"{x:.2f}" if pd.notnull(x) else "-")
@@ -1315,13 +1417,20 @@ def _preencher_celula_formatada(cell, texto, alinhamento, cor_texto, tamanho_pt=
 
 def obter_limites_ativos():
     return {
+        "e_pistao": e_pistao,
         "g_max": l_g_max, "g_min": l_g_min,
         "tq_red": l_tq_red, "tq_yel": l_tq_yel,
         "itt_red": l_itt_red, "itt_yel": l_itt_yel,
         "ng_red": l_ng_red, "ng_yel": l_ng_yel,
         "nh_red": l_nh_red, "nh_yel": l_nh_yel,
+        "rpm_red": l_rpm_red, "rpm_yel": l_rpm_yel,
+        "map_red": l_map_red, "map_yel": l_map_yel,
+        "cht_red": l_cht_red, "cht_yel": l_cht_yel,
+        "egt_red": l_egt_red, "egt_yel": l_egt_yel,
         "oilt_red": l_oilt_red, "oilt_min": l_oilt_min,
-        "oilp_red": l_oilp_red, "oilp_min": l_oilp_min
+        "oilp_red": l_oilp_red, "oilp_min": l_oilp_min,
+        "fpres_red": l_fpres_red, "fpres_min": l_fpres_min,
+        "volt_min": l_volt_min
     }
 
 def auditar_limites_motor(df_ref, sufixo="", rotulo=""):
@@ -1340,6 +1449,36 @@ def auditar_limites_motor(df_ref, sufixo="", rotulo=""):
         achados.append(f"- [LINHA VERMELHA] {pref}Força G Positiva: pico +{g_mx:.2f}G (Limite: +{lim['g_max']:.1f}G)")
     if g_mn is not None and lim["g_min"] is not None and g_mn < lim["g_min"]:
         achados.append(f"- [LINHA VERMELHA] {pref}Força G Negativa: mínimo {g_mn:.2f}G (Limite: {lim['g_min']:.1f}G)")
+
+    if lim.get("e_pistao"):
+        rpm_mx = _max_col(f"E1 RPM{sufixo}")
+        if rpm_mx is not None and lim["rpm_red"] is not None and rpm_mx > lim["rpm_red"]:
+            achados.append(f"- [LINHA VERMELHA] {pref}RPM: pico {rpm_mx:.0f} RPM (Red Line: {lim['rpm_red']:.0f} RPM)")
+        map_mx = _max_col(f"E1 MAP{sufixo}")
+        if map_mx is not None and lim["map_red"] is not None and map_mx > lim["map_red"]:
+            achados.append(f"- [LINHA VERMELHA] {pref}MAP: pico {map_mx:.1f} inHg (Red Line: {lim['map_red']:.1f} inHg)")
+        cht_mx = _max_col(f"E1 CHT_Max{sufixo}")
+        if cht_mx is not None:
+            if lim["cht_red"] is not None and cht_mx > lim["cht_red"]:
+                achados.append(f"- [LINHA VERMELHA] {pref}CHT Máx: pico {cht_mx:.0f} ºF (Red Line: {lim['cht_red']:.0f} ºF)")
+            elif lim["cht_yel"] is not None and cht_mx > lim["cht_yel"]:
+                achados.append(f"- [ARCO AMARELO] {pref}CHT Máx: pico {cht_mx:.0f} ºF (Arco Amarelo: >{lim['cht_yel']:.0f} ºF)")
+
+        col_rpm, col_oilt, col_oilp = f"E1 RPM{sufixo}", f"E1 OilT{sufixo}", f"E1 OilP{sufixo}"
+        df_on = df_ref[df_ref[col_rpm] > 500] if col_rpm in df_ref.columns else df_ref
+        if not df_on.empty:
+            if col_oilt in df_on.columns and not df_on[col_oilt].dropna().empty:
+                oilt_mx = float(df_on[col_oilt].dropna().max())
+                if lim["oilt_red"] is not None and oilt_mx > lim["oilt_red"]:
+                    achados.append(f"- [LINHA VERMELHA] {pref}Temp. Óleo (OilT) em regime: pico {oilt_mx:.0f} ºF (Red Line: {lim['oilt_red']:.0f} ºF)")
+            if col_oilp in df_on.columns and not df_on[col_oilp].dropna().empty:
+                op_mn = float(df_on[col_oilp].dropna().min())
+                op_mx = float(df_on[col_oilp].dropna().max())
+                if lim["oilp_min"] is not None and op_mn < lim["oilp_min"]:
+                    achados.append(f"- [LINHA VERMELHA] {pref}Pressão Óleo (OilP) em regime: mínima {op_mn:.0f} PSI (Mínimo: {lim['oilp_min']:.0f} PSI)")
+                if lim["oilp_red"] is not None and op_mx > lim["oilp_red"]:
+                    achados.append(f"- [LINHA VERMELHA] {pref}Pressão Óleo (OilP) em regime: pico {op_mx:.0f} PSI (Red Line: {lim['oilp_red']:.0f} PSI)")
+        return achados
 
     tq_mx = _max_col(f"E1 Torq ft lbs{sufixo}")
     if tq_mx is not None:
@@ -1397,7 +1536,7 @@ def _extrair_numeros_celula(texto):
 
 def _identificar_tipo_parametro(texto_param):
     t = re.sub(r'\*\*', '', str(texto_param)).lower()
-    if any(p in t for p in ['índice', 'indice', 'razão', 'razao', 'margem', 'banda', 'pouso', 'toque', 'exposição', 'exposicao', 'invertido', 'amostra']):
+    if any(p in t for p in ['índice', 'indice', 'razão', 'razao', 'margem', 'banda', 'pouso', 'toque', 'exposição', 'exposicao', 'invertido', 'amostra', 'spread', 'dispersão', 'dispersao']):
         return None
     if 'torque' in t or 'lb.ft' in t:
         return 'torque'
@@ -1407,10 +1546,20 @@ def _identificar_tipo_parametro(texto_param):
         return 'ng'
     if re.search(r'\bnh\b', t) or 'hélice' in t or 'helice' in t:
         return 'nh'
+    if re.search(r'\brpm\b', t) or 'rotação do motor' in t or 'rotacao do motor' in t:
+        return 'rpm'
+    if re.search(r'\bmap\b', t) or 'admissão' in t or 'admissao' in t or 'manifold' in t:
+        return 'map'
+    if re.search(r'\bcht\b', t) or 'cabeça' in t or 'cabeca' in t:
+        return 'cht'
+    if re.search(r'\begt\b', t) or 'escape' in t:
+        return 'egt'
     if ('oilt' in t) or (('óleo' in t or 'oleo' in t) and 'temp' in t):
         return 'oilt'
     if ('oilp' in t) or (('óleo' in t or 'oleo' in t) and 'press' in t):
         return 'oilp'
+    if 'tensão' in t or 'tensao' in t or 'barramento' in t or 'volts' in t:
+        return 'volt'
     if 'força g' in t or 'forca g' in t or 'normac' in t or 'fator de carga' in t:
         return 'g'
     return None
@@ -1441,23 +1590,19 @@ def _classificar_arco_celula(tipo_param, cabecalho_col, valor_texto, lim):
     val = max(nums)
     val_min = min(nums)
 
-    if tipo_param == 'torque':
-        red, yel = lim.get('tq_red'), lim.get('tq_yel')
-        if red is not None and val > red: return 'red'
-        if yel is not None and val > yel: return 'yellow'
-        return 'green'
-    if tipo_param == 'itt':
-        red, yel = lim.get('itt_red'), lim.get('itt_yel')
-        if red is not None and val > red: return 'red'
-        if yel is not None and val > yel: return 'yellow'
-        return 'green'
-    if tipo_param == 'ng':
-        red, yel = lim.get('ng_red'), lim.get('ng_yel')
-        if red is not None and val > red: return 'red'
-        if yel is not None and val > yel: return 'yellow'
-        return 'green'
-    if tipo_param == 'nh':
-        red, yel = lim.get('nh_red'), lim.get('nh_yel')
+    mapa_lim = {
+        'torque': ('tq_red', 'tq_yel'),
+        'itt': ('itt_red', 'itt_yel'),
+        'ng': ('ng_red', 'ng_yel'),
+        'nh': ('nh_red', 'nh_yel'),
+        'rpm': ('rpm_red', 'rpm_yel'),
+        'map': ('map_red', 'map_yel'),
+        'cht': ('cht_red', 'cht_yel'),
+        'egt': ('egt_red', 'egt_yel'),
+    }
+    if tipo_param in mapa_lim:
+        k_red, k_yel = mapa_lim[tipo_param]
+        red, yel = lim.get(k_red), lim.get(k_yel)
         if red is not None and val > red: return 'red'
         if yel is not None and val > yel: return 'yellow'
         return 'green'
@@ -1469,6 +1614,10 @@ def _classificar_arco_celula(tipo_param, cabecalho_col, valor_texto, lim):
     if tipo_param == 'oilp':
         red, mn = lim.get('oilp_red'), lim.get('oilp_min')
         if red is not None and val > red: return 'red'
+        if mn is not None and val_min < mn: return 'red'
+        return 'green'
+    if tipo_param == 'volt':
+        mn = lim.get('volt_min')
         if mn is not None and val_min < mn: return 'red'
         return 'green'
     return None
@@ -2016,8 +2165,8 @@ if arquivos_up:
                 idx_lider = 0 if arq_lider == nome_arq1 else 1
                 idx_ala = 1 if idx_lider == 0 else 0
 
-                df1 = processar_dados(arquivos_up[idx_lider].getvalue())
-                df2 = processar_dados(arquivos_up[idx_ala].getvalue())
+                df1 = processar_dados(arquivos_up[idx_lider].getvalue(), e_pistao=e_pistao)
+                df2 = processar_dados(arquivos_up[idx_ala].getvalue(), e_pistao=e_pistao)
 
                 if ajuste_horas != 0:
                     df2['Datetime'] = df2['Datetime'] + pd.Timedelta(hours=ajuste_horas)
@@ -2348,14 +2497,8 @@ Produza uma ANÁLISE TÉCNICA COMPLETA E DETALHADA da missão em formatura ({pro
                 idx_A = 0 if arq_A == nome_arqA else 1
                 idx_B = 1 if idx_A == 0 else 0
 
-                dfA = processar_dados(arquivos_up[idx_A].getvalue())
-                dfB = processar_dados(arquivos_up[idx_B].getvalue())
-
-                dfA['Minutos'] = calcular_minutos_voo(dfA)
-                dfB['Minutos'] = calcular_minutos_voo(dfB)
-
-                dfA = filtrar_janela_voo(processar_dados(arquivos_up[idx_A].getvalue()))
-                dfB = filtrar_janela_voo(processar_dados(arquivos_up[idx_B].getvalue()))
+                dfA = filtrar_janela_voo(processar_dados(arquivos_up[idx_A].getvalue(), e_pistao=e_pistao))
+                dfB = filtrar_janela_voo(processar_dados(arquivos_up[idx_B].getvalue(), e_pistao=e_pistao))
 
                 dfA['Minutos'] = calcular_minutos_voo(dfA)
                 dfB['Minutos'] = calcular_minutos_voo(dfB)
@@ -2379,12 +2522,21 @@ Produza uma ANÁLISE TÉCNICA COMPLETA E DETALHADA da missão em formatura ({pro
 
                 add_metric("Força G Máxima (G)", "NormAc", False, True)
                 add_metric("Força G Mínima (G)", "NormAc", True, True)
-                for i in range(1, qtd_motores_config + 1):
-                    add_metric(f"Torque Máx Motor {i} (lb.ft)", f"E{i} Torq ft lbs")
-                    add_metric(f"Temp T5/ITT Máx Motor {i} (ºC)", f"E{i} ITT")
-                    add_metric(f"Ng Máx Motor {i} (%)", f"E{i} NG")
-                    add_metric(f"Nh Máx Motor {i} (%)", f"E{i} NP %")
-                    add_metric(f"Temp Óleo Máx Motor {i} (ºC)", f"E{i} OilT_Celsius")
+                if e_pistao:
+                    add_metric("RPM Máx Motor 1 (RPM)", "E1 RPM")
+                    add_metric("MAP Máx Motor 1 (inHg)", "E1 MAP")
+                    add_metric("CHT Máx 6 Cilindros (ºF)", "E1 CHT_Max")
+                    add_metric("EGT Máx 6 Cilindros (ºF)", "E1 EGT_Max")
+                    add_metric("Spread Máx EGT (ºF)", "E1 EGT_Spread")
+                    add_metric("Temp Óleo Máx (ºF)", "E1 OilT")
+                    add_metric("Pressão Óleo Máx (PSI)", "E1 OilP")
+                else:
+                    for i in range(1, qtd_motores_config + 1):
+                        add_metric(f"Torque Máx Motor {i} (lb.ft)", f"E{i} Torq ft lbs")
+                        add_metric(f"Temp T5/ITT Máx Motor {i} (ºC)", f"E{i} ITT")
+                        add_metric(f"Ng Máx Motor {i} (%)", f"E{i} NG")
+                        add_metric(f"Nh Máx Motor {i} (%)", f"E{i} NP %")
+                        add_metric(f"Temp Óleo Máx Motor {i} (ºC)", f"E{i} OilT_Celsius")
 
                 fig_trend = None
 
@@ -2400,19 +2552,28 @@ Produza uma ANÁLISE TÉCNICA COMPLETA E DETALHADA da missão em formatura ({pro
                         st.success("Salvo.")
 
                 with aba_graf_comp:
-                    fig_trend = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.04, subplot_titles=("1. Perfil de Altitude MSL (ft)", "2. Torque do Motor 1 (lb.ft)", "3. Temperatura T5 / ITT Motor 1 (ºC)", "4. Rotação Ng Motor 1 (%)"))
-
                     corA = '#ea580c'
                     corB = '#0284c7'
-
-                    if 'AltMSL' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['AltMSL'], name="Alt Voo A", line=dict(color=corA, width=2, dash='dot')), row=1, col=1)
-                    if 'AltMSL' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['AltMSL'], name="Alt Voo B", line=dict(color=corB, width=2)), row=1, col=1)
-                    if 'E1 Torq ft lbs' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 Torq ft lbs'], name="Tq Voo A", line=dict(color=corA, width=2)), row=2, col=1)
-                    if 'E1 Torq ft lbs' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 Torq ft lbs'], name="Tq Voo B", line=dict(color=corB, width=2)), row=2, col=1)
-                    if 'E1 ITT' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 ITT'], name="T5 Voo A", line=dict(color=corA, width=2)), row=3, col=1)
-                    if 'E1 ITT' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 ITT'], name="T5 Voo B", line=dict(color=corB, width=2)), row=3, col=1)
-                    if 'E1 NG' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 NG'], name="Ng Voo A", line=dict(color=corA, width=2)), row=4, col=1)
-                    if 'E1 NG' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 NG'], name="Ng Voo B", line=dict(color=corB, width=2)), row=4, col=1)
+                    if e_pistao:
+                        fig_trend = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.04, subplot_titles=("1. Perfil de Altitude MSL (ft)", "2. Rotação do Motor (RPM)", "3. CHT Máximo 6 Cilindros (ºF)", "4. EGT Máximo 6 Cilindros (ºF)"))
+                        if 'AltMSL' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['AltMSL'], name="Alt Voo A", line=dict(color=corA, width=2, dash='dot')), row=1, col=1)
+                        if 'AltMSL' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['AltMSL'], name="Alt Voo B", line=dict(color=corB, width=2)), row=1, col=1)
+                        if 'E1 RPM' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 RPM'], name="RPM Voo A", line=dict(color=corA, width=2)), row=2, col=1)
+                        if 'E1 RPM' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 RPM'], name="RPM Voo B", line=dict(color=corB, width=2)), row=2, col=1)
+                        if 'E1 CHT_Max' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 CHT_Max'], name="CHT Máx Voo A", line=dict(color=corA, width=2)), row=3, col=1)
+                        if 'E1 CHT_Max' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 CHT_Max'], name="CHT Máx Voo B", line=dict(color=corB, width=2)), row=3, col=1)
+                        if 'E1 EGT_Max' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 EGT_Max'], name="EGT Máx Voo A", line=dict(color=corA, width=2)), row=4, col=1)
+                        if 'E1 EGT_Max' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 EGT_Max'], name="EGT Máx Voo B", line=dict(color=corB, width=2)), row=4, col=1)
+                    else:
+                        fig_trend = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.04, subplot_titles=("1. Perfil de Altitude MSL (ft)", "2. Torque do Motor 1 (lb.ft)", "3. Temperatura T5 / ITT Motor 1 (ºC)", "4. Rotação Ng Motor 1 (%)"))
+                        if 'AltMSL' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['AltMSL'], name="Alt Voo A", line=dict(color=corA, width=2, dash='dot')), row=1, col=1)
+                        if 'AltMSL' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['AltMSL'], name="Alt Voo B", line=dict(color=corB, width=2)), row=1, col=1)
+                        if 'E1 Torq ft lbs' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 Torq ft lbs'], name="Tq Voo A", line=dict(color=corA, width=2)), row=2, col=1)
+                        if 'E1 Torq ft lbs' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 Torq ft lbs'], name="Tq Voo B", line=dict(color=corB, width=2)), row=2, col=1)
+                        if 'E1 ITT' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 ITT'], name="T5 Voo A", line=dict(color=corA, width=2)), row=3, col=1)
+                        if 'E1 ITT' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 ITT'], name="T5 Voo B", line=dict(color=corB, width=2)), row=3, col=1)
+                        if 'E1 NG' in dfA.columns: fig_trend.add_trace(go.Scattergl(x=dfA['Minutos'], y=dfA['E1 NG'], name="Ng Voo A", line=dict(color=corA, width=2)), row=4, col=1)
+                        if 'E1 NG' in dfB.columns: fig_trend.add_trace(go.Scattergl(x=dfB['Minutos'], y=dfB['E1 NG'], name="Ng Voo B", line=dict(color=corB, width=2)), row=4, col=1)
 
                     fig_trend.update_layout(template=T['plotly_template'], paper_bgcolor=T['plotly_bg'], plot_bgcolor=T['plotly_bg'], height=900, hovermode="x unified", xaxis4_title="Tempo de Voo Sincronizado (Minutos)", margin=dict(l=15, r=15, t=35, b=15))
                     st.plotly_chart(fig_trend, use_container_width=True)
@@ -2670,9 +2831,9 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
                     )
 
 
-        # --- FLUXO VOO SOLO ORIGINAL (COM REGRAS OFICIAIS DO MANUAL T-27M) ---
+        # --- FLUXO VOO SOLO (TURBINA T-27M E PISTÃO T-25M) ---
         else:
-            df = processar_dados(arquivos_up[0].getvalue())
+            df = processar_dados(arquivos_up[0].getvalue(), e_pistao=e_pistao)
 
             max_g = df['NormAc'].max() if 'NormAc' in df.columns else 0
             min_g = df['NormAc'].min() if 'NormAc' in df.columns else 0
@@ -2696,7 +2857,68 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
             if l_g_min is not None and min_g < l_g_min:
                 add_alerta_contexto('NormAc', min_g, f"[CRÍTICO] LINHA VERMELHA: Força G Negativa ({min_g:.2f}G | Limite: {l_g_min:.1f}G)")
 
-            if projeto_atual == "T-27M (Oficial)":
+            if e_pistao:
+                df_mot_on_p = df[df['E1 RPM'] > 500] if ('E1 RPM' in df.columns and (df['E1 RPM'] > 500).any()) else df
+                df_voo_p = df[df['IAS'] > 45] if ('IAS' in df.columns and (df['IAS'] > 45).any()) else df_mot_on_p
+
+                max_rpm = df['E1 RPM'].max() if 'E1 RPM' in df.columns else 0
+                max_map = df['E1 MAP'].max() if 'E1 MAP' in df.columns else 0
+                max_cht = df['E1 CHT_Max'].max() if 'E1 CHT_Max' in df.columns else 0
+                max_oilt_f = df_mot_on_p['E1 OilT'].max() if ('E1 OilT' in df_mot_on_p.columns and not df_mot_on_p['E1 OilT'].dropna().empty) else 0
+                max_oilp_p = df_mot_on_p['E1 OilP'].max() if ('E1 OilP' in df_mot_on_p.columns and not df_mot_on_p['E1 OilP'].dropna().empty) else 0
+                min_oilp_p = df_mot_on_p['E1 OilP'].min() if ('E1 OilP' in df_mot_on_p.columns and not df_mot_on_p['E1 OilP'].dropna().empty) else 0
+                min_bus_v = df_mot_on_p['bus1volts'].min() if ('bus1volts' in df_mot_on_p.columns and not df_mot_on_p['bus1volts'].dropna().empty) else None
+
+                if l_rpm_red is not None and max_rpm > l_rpm_red:
+                    add_alerta_contexto('E1 RPM', max_rpm, f"[CRÍTICO] LINHA VERMELHA RPM (>{l_rpm_red:.0f} RPM): {max_rpm:.0f} RPM")
+                if l_map_red is not None and max_map > l_map_red:
+                    add_alerta_contexto('E1 MAP', max_map, f"[CRÍTICO] LINHA VERMELHA MAP (>{l_map_red:.1f} inHg): {max_map:.1f} inHg")
+                if l_cht_red is not None and max_cht > l_cht_red:
+                    add_alerta_contexto('E1 CHT_Max', max_cht, f"[CRÍTICO] LINHA VERMELHA CHT (>{l_cht_red:.0f} ºF): {max_cht:.0f} ºF")
+                elif l_cht_yel is not None and max_cht > l_cht_yel:
+                    add_alerta_contexto('E1 CHT_Max', max_cht, f"[ALERTA] ARCO AMARELO CHT (>{l_cht_yel:.0f} ºF): {max_cht:.0f} ºF")
+
+                if l_oilt_red is not None and max_oilt_f > l_oilt_red:
+                    add_alerta_contexto('E1 OilT', max_oilt_f, f"[CRÍTICO] LINHA VERMELHA Temp. Óleo (>{l_oilt_red:.0f} ºF): {max_oilt_f:.0f} ºF", df_mot_on_p)
+                if l_oilp_red is not None and max_oilp_p > l_oilp_red:
+                    add_alerta_contexto('E1 OilP', max_oilp_p, f"[CRÍTICO] LINHA VERMELHA Pressão Óleo Máx (>{l_oilp_red:.0f} PSI): {max_oilp_p:.0f} PSI", df_mot_on_p)
+                if l_oilp_min is not None and min_oilp_p < l_oilp_min:
+                    add_alerta_contexto('E1 OilP', min_oilp_p, f"[CRÍTICO] LINHA VERMELHA Pressão Óleo Mín (<{l_oilp_min:.0f} PSI): {min_oilp_p:.0f} PSI", df_mot_on_p)
+                if l_volt_min is not None and min_bus_v is not None and min_bus_v < l_volt_min:
+                    add_alerta_contexto('bus1volts', min_bus_v, f"[CRÍTICO] TENSÃO BAIXA BARRAMENTO (<{l_volt_min:.1f} V): {min_bus_v:.1f} V", df_mot_on_p)
+
+                # Detecção Automática de Falha de Cilindro / Perda de Combustão em Voo
+                if 'E1 EGT_Spread' in df_voo_p.columns and 'E1 EGT_Max' in df_voo_p.columns:
+                    falha_cil = df_voo_p[(df_voo_p['E1 EGT_Spread'] > 300) & (df_voo_p['E1 EGT_Max'] > 1000) & (df_voo_p['E1 RPM'] > 1500)]
+                    if len(falha_cil) >= 5:
+                        r_ini = falha_cil.iloc[0]
+                        egt_vals = {c: r_ini.get(f'E1 EGT{c}', np.nan) for c in range(1, 7)}
+                        cil_frio = min(egt_vals, key=lambda k: egt_vals[k] if pd.notna(egt_vals[k]) else 9999)
+                        min_cil_val = falha_cil[f'E1 EGT{cil_frio}'].min()
+                        max_spread_val = falha_cil['E1 EGT_Spread'].max()
+                        t_ev = r_ini['Datetime'].strftime('%H:%M:%S')
+                        alt_ev = f"{r_ini['AltMSL']:.0f} ft" if pd.notna(r_ini.get('AltMSL')) else "N/D"
+                        vel_ev = f"{r_ini['IAS']:.0f} kt" if pd.notna(r_ini.get('IAS')) else "N/D"
+                        alertas.append(
+                            f"[CRÍTICO] PERDA DE COMBUSTÃO / QUEDA DE EGT NO CILINDRO {cil_frio}: "
+                            f"EGT{cil_frio} caiu para {min_cil_val:.0f} ºF (Spread máx: {max_spread_val:.0f} ºF) "
+                            f"-> Início às {t_ev} | Alt: {alt_ev} | Vel: {vel_ev}"
+                        )
+
+                # Detecção Automática de Apagamento Total / Queda Simultânea dos 6 EGTs em Voo
+                if 'E1 EGT_Mean' in df_voo_p.columns and 'E1 RPM' in df_voo_p.columns:
+                    apag_tot = df_voo_p[(df_voo_p['E1 EGT_Mean'] < 650) & (df_voo_p['IAS'] > 45)]
+                    if len(apag_tot) >= 3:
+                        r_ap = apag_tot.iloc[0]
+                        t_ap = r_ap['Datetime'].strftime('%H:%M:%S')
+                        alt_ap = f"{r_ap['AltMSL']:.0f} ft" if pd.notna(r_ap.get('AltMSL')) else "N/D"
+                        vel_ap = f"{r_ap['IAS']:.0f} kt" if pd.notna(r_ap.get('IAS')) else "N/D"
+                        alertas.append(
+                            f"[CRÍTICO] APAGAMENTO TOTAL / QUEDA SIMULTÂNEA DOS 6 EGTs (<650 ºF): "
+                            f"Média {r_ap['E1 EGT_Mean']:.0f} ºF -> Ocorrência às {t_ap} | Alt: {alt_ap} | Vel: {vel_ap}"
+                        )
+
+            elif projeto_atual == "T-27M (Oficial)":
                 max_torq = df['E1 Torq ft lbs'].max() if 'E1 Torq ft lbs' in df.columns else 0
                 max_itt = df['E1 ITT'].max() if 'E1 ITT' in df.columns else 0
                 max_ng = df['E1 NG'].max() if 'E1 NG' in df.columns else 0
@@ -2761,24 +2983,39 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
                     if l_nh_red is not None and m_nh >= l_nh_red: add_alerta_contexto(f'E{i_mot} NP %', m_nh, f"[CRÍTICO] Motor {i_mot} LINHA VERMELHA Nh: {m_nh:.1f}%")
                     elif l_nh_yel is not None and m_nh >= l_nh_yel: add_alerta_contexto(f'E{i_mot} NP %', m_nh, f"[ALERTA] Motor {i_mot} ARCO AMARELO Nh: {m_nh:.1f}%")
 
-            for i_mot in range(1, qtd_motores_config + 1):
-                col_ng_m = f'E{i_mot} NG'
-                df_mot_i = df[df[col_ng_m] > 50] if col_ng_m in df.columns else df
-                if df_mot_i.empty:
-                    df_mot_i = df
+            if not e_pistao:
+                for i_mot in range(1, qtd_motores_config + 1):
+                    col_ng_m = f'E{i_mot} NG'
+                    df_mot_i = df[df[col_ng_m] > 50] if col_ng_m in df.columns else df
+                    if df_mot_i.empty:
+                        df_mot_i = df
 
-                col_oilt_m = f'E{i_mot} OilT_Celsius'
-                col_oilp_m = f'E{i_mot} OilP'
-                m_oilt = df_mot_i[col_oilt_m].max() if (col_oilt_m in df_mot_i.columns and not df_mot_i[col_oilt_m].dropna().empty) else 0
-                m_oilp = df_mot_i[col_oilp_m].max() if (col_oilp_m in df_mot_i.columns and not df_mot_i[col_oilp_m].dropna().empty) else 0
+                    col_oilt_m = f'E{i_mot} OilT_Celsius'
+                    col_oilp_m = f'E{i_mot} OilP'
+                    m_oilt = df_mot_i[col_oilt_m].max() if (col_oilt_m in df_mot_i.columns and not df_mot_i[col_oilt_m].dropna().empty) else 0
+                    m_oilp = df_mot_i[col_oilp_m].max() if (col_oilp_m in df_mot_i.columns and not df_mot_i[col_oilp_m].dropna().empty) else 0
 
-                if l_oilt_red is not None and m_oilt >= l_oilt_red:
-                    add_alerta_contexto(col_oilt_m, m_oilt, f"[CRÍTICO] Motor {i_mot} LINHA VERMELHA Temp Óleo: {m_oilt:.0f} ºC", df_mot_i)
-                if l_oilp_red is not None and m_oilp >= l_oilp_red:
-                    add_alerta_contexto(col_oilp_m, m_oilp, f"[CRÍTICO] Motor {i_mot} LINHA VERMELHA Pressão Óleo: {m_oilp:.0f} PSI", df_mot_i)
+                    if l_oilt_red is not None and m_oilt >= l_oilt_red:
+                        add_alerta_contexto(col_oilt_m, m_oilt, f"[CRÍTICO] Motor {i_mot} LINHA VERMELHA Temp Óleo: {m_oilt:.0f} ºC", df_mot_i)
+                    if l_oilp_red is not None and m_oilp >= l_oilp_red:
+                        add_alerta_contexto(col_oilp_m, m_oilp, f"[CRÍTICO] Motor {i_mot} LINHA VERMELHA Pressão Óleo: {m_oilp:.0f} PSI", df_mot_i)
 
             tempos = {'acionamento': '-', 'decolagem': '-', 'pouso': '-', 'corte': '-', 't_voo': '-'}
-            if tipo_projeto == "Asa Rotativa":
+            if e_pistao:
+                if 'E1 RPM' in df.columns:
+                    motor_on = df[(df['E1 RPM'] > 200) & (df['Datetime'].notna())]
+                    if not motor_on.empty:
+                        tempos['acionamento'] = motor_on.iloc[0]['Datetime'].strftime('%H:%M:%S')
+                        tempos['corte'] = motor_on.iloc[-1]['Datetime'].strftime('%H:%M:%S')
+                if 'IAS' in df.columns:
+                    voo_ativo = df[(df['IAS'] > 45) & (df['Datetime'].notna())]
+                    if not voo_ativo.empty:
+                        tempos['decolagem'] = voo_ativo.iloc[0]['Datetime'].strftime('%H:%M:%S')
+                        tempos['pouso'] = voo_ativo.iloc[-1]['Datetime'].strftime('%H:%M:%S')
+                        tempos['t_voo'] = formatar_duracao(voo_ativo.iloc[-1]['Datetime'] - voo_ativo.iloc[0]['Datetime'])
+                else:
+                    voo_ativo = pd.DataFrame()
+            elif tipo_projeto == "Asa Rotativa":
                 motor_on = df[(df.get('E1 NG', pd.Series([0])) > 15) & (df['Datetime'].notna())]
                 if not motor_on.empty:
                     tempos['acionamento'] = motor_on.iloc[0]['Datetime'].strftime('%H:%M:%S')
@@ -2846,42 +3083,78 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
 
             with aba_didatica:
                 st.markdown("#### Leituras de Pico da Missão (Engine & Airframe Limits)")
-                df_m1_on = df[df['E1 NG'] > 50] if ('E1 NG' in df.columns and (df['E1 NG'] > 50).any()) else df
-                c1, c2, c3, c4 = st.columns(4)
-                with c1:
-                    exibir_card_arcos("Força G Máxima (+)", max_g, l_g_max, None, None, "G", ":.2f")
-                    max_ng = df['E1 NG'].max() if 'E1 NG' in df.columns else 0
-                    exibir_card_arcos("Gerador de Gás (Ng)", max_ng, l_ng_red, l_ng_yel, None, "%", ":.1f")
-                with c2:
-                    exibir_card_arcos("Força G Mínima (-)", min_g, l_g_min, None, None, "G", ":.2f", e_minimo=True)
-                    max_nh = df['E1 NP %'].max() if 'E1 NP %' in df.columns else 0
-                    exibir_card_arcos("Rotação Hélice (Nh)", max_nh, l_nh_red, l_nh_yel, None, "%", ":.1f")
-                with c3:
-                    max_torq = df['E1 Torq ft lbs'].max() if 'E1 Torq ft lbs' in df.columns else 0
-                    exibir_card_arcos("Torque Máximo", max_torq, l_tq_red, l_tq_yel, None, "lb.ft", ":.0f")
-                    max_oilt = df_m1_on['E1 OilT_Celsius'].max() if ('E1 OilT_Celsius' in df_m1_on.columns and not df_m1_on['E1 OilT_Celsius'].dropna().empty) else 0
-                    exibir_card_arcos("Temp. do Óleo (OilT)", max_oilt, l_oilt_red, None, l_oilt_min, "ºC", ":.0f")
-                with c4:
-                    max_itt = df['E1 ITT'].max() if 'E1 ITT' in df.columns else 0
-                    exibir_card_arcos("Temperatura T5 / ITT", max_itt, l_itt_red, l_itt_yel, None, "ºC", ":.0f")
-                    max_oilp = df_m1_on['E1 OilP'].max() if ('E1 OilP' in df_m1_on.columns and not df_m1_on['E1 OilP'].dropna().empty) else 0
-                    exibir_card_arcos("Pressão do Óleo (OilP)", max_oilp, l_oilp_red, None, l_oilp_min, "PSI", ":.0f")
+                if e_pistao:
+                    df_p_on = df[df['E1 RPM'] > 500] if ('E1 RPM' in df.columns and (df['E1 RPM'] > 500).any()) else df
+                    c1, c2, c3, c4 = st.columns(4)
+                    with c1:
+                        exibir_card_arcos("Força G Máxima (+)", max_g, l_g_max, None, None, "G", ":.2f")
+                        max_egt_p = df['E1 EGT_Max'].max() if 'E1 EGT_Max' in df.columns else 0
+                        exibir_card_arcos("Pico EGT (6 Cilindros)", max_egt_p, l_egt_red, l_egt_yel, None, "ºF", ":.0f")
+                    with c2:
+                        exibir_card_arcos("Força G Mínima (-)", min_g, l_g_min, None, None, "G", ":.2f", e_minimo=True)
+                        max_cht_p = df['E1 CHT_Max'].max() if 'E1 CHT_Max' in df.columns else 0
+                        exibir_card_arcos("Pico CHT (6 Cilindros)", max_cht_p, l_cht_red, l_cht_yel, None, "ºF", ":.0f")
+                    with c3:
+                        max_rpm_p = df['E1 RPM'].max() if 'E1 RPM' in df.columns else 0
+                        exibir_card_arcos("Rotação Motor (RPM)", max_rpm_p, l_rpm_red, l_rpm_yel, None, "RPM", ":.0f")
+                        max_oilt_p = df_p_on['E1 OilT'].max() if ('E1 OilT' in df_p_on.columns and not df_p_on['E1 OilT'].dropna().empty) else 0
+                        exibir_card_arcos("Temp. do Óleo (OilT)", max_oilt_p, l_oilt_red, None, l_oilt_min, "ºF", ":.0f")
+                    with c4:
+                        max_map_p = df['E1 MAP'].max() if 'E1 MAP' in df.columns else 0
+                        exibir_card_arcos("Admissão (MAP)", max_map_p, l_map_red, l_map_yel, None, "inHg", ":.1f")
+                        max_oilp_c = df_p_on['E1 OilP'].max() if ('E1 OilP' in df_p_on.columns and not df_p_on['E1 OilP'].dropna().empty) else 0
+                        exibir_card_arcos("Pressão do Óleo (OilP)", max_oilp_c, l_oilp_red, None, l_oilp_min, "PSI", ":.0f")
 
-                if projeto_atual == "T-27M (Oficial)":
-                    with st.expander("Consultar Gabarito Oficial de Limites Operacionais T-27M"):
+                    with st.expander("Consultar Gabarito Oficial de Limites T-25M (Garmin GDU 1060 TXi / BT LS 05-375)"):
                         st.markdown("""
-                        | Parâmetro Operacional | Limite Oficial T-27M | Parâmetro Operacional | Limite Oficial T-27M |
+                        | Parâmetro Operacional | Limite Oficial T-25M | Parâmetro Operacional | Limite Oficial T-25M |
                         | :--- | :--- | :--- | :--- |
-                        | **Torque Máx para Decolagem** | `1795 lb.ft` | **Vel. Máx Flape Decolagem** | `176 kt` |
-                        | **T5 Máx para Decolagem** | `790 °C` | **Vel. Máx Flape Pouso** | `148 kt` |
-                        | **T5 Máx de Subida** | `765 °C` | **Vel. Máx Baixamento Trem (Normal / Emerg)** | `145 kt / 110 kt` |
-                        | **T5 Máx em Aceleração (Atitude Normal)** | `850 °C em 2s` | **Vel. Máx Recolhimento do Trem** | `120 kt` |
-                        | **T5 Máx de Cruzeiro** | `740 °C` | **Vel. Máx com Trem Baixado** | `146 kt` |
-                        | **T5 Máx para a Partida** | `1090 °C em 2s` | **Luz Pressão do Óleo** | `Abaixo de 40 psi` |
-                        | **Ng Máx (Decolagem / Subida / Cruzeiro)** | `101,5 %` | **Pressão de Oxigênio (Mín / Máx)** | `50 psi / 450 psi` |
-                        | **Nh Máx (Decolagem / Subida / Cruzeiro)** | `100 %` | **Corrente DC Gerador (Contínua / 5 min)** | `200 A / 250 A` |
-                        | **Voo Invertido (Na Instrução)** | `15 segundos` | **Limites G (Flapes Recolhidos / Baixados)** | `-3G a +6G` / `0 a +2G` |
+                        | **RPM Máxima (Linha Vermelha)** | `2700 RPM` | **Velocidade Estol / Arco Branco** | `53 kt` / `55 – 62 kt` |
+                        | **MAP Arco Verde / Red Line** | `10,0 – 30,0 inHg` | **Vel. Arco Branco-Verde / Verde** | `62 – 105 kt` / `105 – 185 kt` |
+                        | **CHT Arco Verde** | `150 – 435 ºF` | **Vel. Arco Amarelo / VNE (Red)** | `185 – 240 kt` / `240 kt` |
+                        | **CHT Arco Amarelo (Baixa / Alta)** | `100 – 150 ºF` / `435 – 475 ºF` | **Pressão Combustível (RPM Máx)** | `7,5 – 9,75 PSI` (BT) |
+                        | **CHT Linha Vermelha** | `475 ºF` | **Tanques Principais (Main L/R)** | `70 L` cada (`Red < 5 L`) |
+                        | **Temp. Óleo Verde / Red Line** | `140 – 240 ºF` / `240 ºF` | **Tanques Auxiliares (Aux L/R)** | `50 L` cada (`Red < 5 L`) |
+                        | **Pressão Óleo Verde / Amarelo** | `60 – 90 PSI` / `25–60 e 90–100` | **Tensão Mínima Bat / Bus** | `20,0 V` |
+                        | **Pressão Óleo Red Line Mín / Máx** | `25 PSI` / `101 PSI` | **Corrente Alt Máx / Bat** | `55 A` / `-80 a +80 A` |
                         """)
+                else:
+                    df_m1_on = df[df['E1 NG'] > 50] if ('E1 NG' in df.columns and (df['E1 NG'] > 50).any()) else df
+                    c1, c2, c3, c4 = st.columns(4)
+                    with c1:
+                        exibir_card_arcos("Força G Máxima (+)", max_g, l_g_max, None, None, "G", ":.2f")
+                        max_ng = df['E1 NG'].max() if 'E1 NG' in df.columns else 0
+                        exibir_card_arcos("Gerador de Gás (Ng)", max_ng, l_ng_red, l_ng_yel, None, "%", ":.1f")
+                    with c2:
+                        exibir_card_arcos("Força G Mínima (-)", min_g, l_g_min, None, None, "G", ":.2f", e_minimo=True)
+                        max_nh = df['E1 NP %'].max() if 'E1 NP %' in df.columns else 0
+                        exibir_card_arcos("Rotação Hélice (Nh)", max_nh, l_nh_red, l_nh_yel, None, "%", ":.1f")
+                    with c3:
+                        max_torq = df['E1 Torq ft lbs'].max() if 'E1 Torq ft lbs' in df.columns else 0
+                        exibir_card_arcos("Torque Máximo", max_torq, l_tq_red, l_tq_yel, None, "lb.ft", ":.0f")
+                        max_oilt = df_m1_on['E1 OilT_Celsius'].max() if ('E1 OilT_Celsius' in df_m1_on.columns and not df_m1_on['E1 OilT_Celsius'].dropna().empty) else 0
+                        exibir_card_arcos("Temp. do Óleo (OilT)", max_oilt, l_oilt_red, None, l_oilt_min, "ºC", ":.0f")
+                    with c4:
+                        max_itt = df['E1 ITT'].max() if 'E1 ITT' in df.columns else 0
+                        exibir_card_arcos("Temperatura T5 / ITT", max_itt, l_itt_red, l_itt_yel, None, "ºC", ":.0f")
+                        max_oilp = df_m1_on['E1 OilP'].max() if ('E1 OilP' in df_m1_on.columns and not df_m1_on['E1 OilP'].dropna().empty) else 0
+                        exibir_card_arcos("Pressão do Óleo (OilP)", max_oilp, l_oilp_red, None, l_oilp_min, "PSI", ":.0f")
+
+                    if projeto_atual == "T-27M (Oficial)":
+                        with st.expander("Consultar Gabarito Oficial de Limites Operacionais T-27M"):
+                            st.markdown("""
+                            | Parâmetro Operacional | Limite Oficial T-27M | Parâmetro Operacional | Limite Oficial T-27M |
+                            | :--- | :--- | :--- | :--- |
+                            | **Torque Máx para Decolagem** | `1795 lb.ft` | **Vel. Máx Flape Decolagem** | `176 kt` |
+                            | **T5 Máx para Decolagem** | `790 °C` | **Vel. Máx Flape Pouso** | `148 kt` |
+                            | **T5 Máx de Subida** | `765 °C` | **Vel. Máx Baixamento Trem (Normal / Emerg)** | `145 kt / 110 kt` |
+                            | **T5 Máx em Aceleração (Atitude Normal)** | `850 °C em 2s` | **Vel. Máx Recolhimento do Trem** | `120 kt` |
+                            | **T5 Máx de Cruzeiro** | `740 °C` | **Vel. Máx com Trem Baixado** | `146 kt` |
+                            | **T5 Máx para a Partida** | `1090 °C em 2s` | **Luz Pressão do Óleo** | `Abaixo de 40 psi` |
+                            | **Ng Máx (Decolagem / Subida / Cruzeiro)** | `101,5 %` | **Pressão de Oxigênio (Mín / Máx)** | `50 psi / 450 psi` |
+                            | **Nh Máx (Decolagem / Subida / Cruzeiro)** | `100 %` | **Corrente DC Gerador (Contínua / 5 min)** | `200 A / 250 A` |
+                            | **Voo Invertido (Na Instrução)** | `15 segundos` | **Limites G (Flapes Recolhidos / Baixados)** | `-3G a +6G` / `0 a +2G` |
+                            """)
 
                 st.divider()
                 st.markdown("#### Navegação e Reconstituição de Rota (GPS / Google Earth)")
@@ -2922,19 +3195,34 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
                 st.divider()
                 st.markdown("#### Filtro de Investigação de Eventos (Data Query)")
                 c_busca1, c_busca2, c_busca3 = st.columns([2, 1, 1])
-                opcoes_busca = {'Força G': 'NormAc', 'Torque M1': 'E1 Torq ft lbs', 'T5 / ITT M1': 'E1 ITT', 'Ng M1 (%)': 'E1 NG', 'Nh M1 (%)': 'E1 NP %', 'Temp. Óleo M1': 'E1 OilT_Celsius', 'Pressão Óleo M1': 'E1 OilP', 'Velocidade': 'IAS', 'Altitude': 'AltMSL', 'Arfagem (Pitch)': 'Pitch', 'Rolagem (Roll)': 'Roll'}
-                if qtd_motores_config > 1: opcoes_busca.update({'Torque M2': 'E2 Torq ft lbs', 'T5 / ITT M2': 'E2 ITT', 'Ng M2 (%)': 'E2 NG', 'Nh M2 (%)': 'E2 NP %', 'Temp. Óleo M2': 'E2 OilT_Celsius', 'Pressão Óleo M2': 'E2 OilP'})
+                if e_pistao:
+                    opcoes_busca = {
+                        'Spread EGT (ºF)': 'E1 EGT_Spread', 'RPM': 'E1 RPM', 'MAP (inHg)': 'E1 MAP',
+                        'EGT 1 (ºF)': 'E1 EGT1', 'EGT 2 (ºF)': 'E1 EGT2', 'EGT 3 (ºF)': 'E1 EGT3',
+                        'EGT 4 (ºF)': 'E1 EGT4', 'EGT 5 (ºF)': 'E1 EGT5', 'EGT 6 (ºF)': 'E1 EGT6',
+                        'CHT Máx (ºF)': 'E1 CHT_Max', 'Pressão Combustível (PSI)': 'E1 FPres',
+                        'Temp. Óleo (ºF)': 'E1 OilT', 'Pressão Óleo (PSI)': 'E1 OilP',
+                        'Tensão Barramento (V)': 'bus1volts', 'Força G': 'NormAc',
+                        'Velocidade (kt)': 'IAS', 'Altitude (ft)': 'AltMSL',
+                        'Arfagem (Pitch)': 'Pitch', 'Rolagem (Roll)': 'Roll'
+                    }
+                else:
+                    opcoes_busca = {'Força G': 'NormAc', 'Torque M1': 'E1 Torq ft lbs', 'T5 / ITT M1': 'E1 ITT', 'Ng M1 (%)': 'E1 NG', 'Nh M1 (%)': 'E1 NP %', 'Temp. Óleo M1': 'E1 OilT_Celsius', 'Pressão Óleo M1': 'E1 OilP', 'Velocidade': 'IAS', 'Altitude': 'AltMSL', 'Arfagem (Pitch)': 'Pitch', 'Rolagem (Roll)': 'Roll'}
+                    if qtd_motores_config > 1: opcoes_busca.update({'Torque M2': 'E2 Torq ft lbs', 'T5 / ITT M2': 'E2 ITT', 'Ng M2 (%)': 'E2 NG', 'Nh M2 (%)': 'E2 NP %', 'Temp. Óleo M2': 'E2 OilT_Celsius', 'Pressão Óleo M2': 'E2 OilP'})
 
                 with c_busca1: escolha = st.selectbox("Sensor / Parâmetro:", list(opcoes_busca.keys()))
                 with c_busca2: operador = st.selectbox("Operador Lógico:", ["Maior que >", "Menor que <"])
-                with c_busca3: valor = st.number_input("Limiar de Disparo:", value=3.0)
+                with c_busca3: valor = st.number_input("Limiar de Disparo:", value=300.0 if e_pistao else 3.0)
 
                 coluna_filtro = opcoes_busca[escolha]
                 if coluna_filtro in df.columns:
                     resultado_busca = df[df[coluna_filtro] > valor] if operador == "Maior que >" else df[df[coluna_filtro] < valor]
                     if not resultado_busca.empty:
-                        colunas_ver = ['Lcl Time', 'AltMSL', 'IAS', 'NormAc', 'Pitch', 'Roll']
-                        for j in range(1, qtd_motores_config + 1): colunas_ver.extend([f'E{j} Torq ft lbs', f'E{j} ITT', f'E{j} NG', f'E{j} NP %', f'E{j} OilT_Celsius', f'E{j} OilP'])
+                        if e_pistao:
+                            colunas_ver = ['Lcl Time', 'AltMSL', 'IAS', 'NormAc', 'E1 RPM', 'E1 MAP', 'E1 FPres', 'E1 OilP', 'E1 EGT1', 'E1 EGT2', 'E1 EGT3', 'E1 EGT4', 'E1 EGT5', 'E1 EGT6', 'E1 CHT_Max']
+                        else:
+                            colunas_ver = ['Lcl Time', 'AltMSL', 'IAS', 'NormAc', 'Pitch', 'Roll']
+                            for j in range(1, qtd_motores_config + 1): colunas_ver.extend([f'E{j} Torq ft lbs', f'E{j} ITT', f'E{j} NG', f'E{j} NP %', f'E{j} OilT_Celsius', f'E{j} OilP'])
                         colunas_ver = [c for c in colunas_ver if c in df.columns]
                         exibir_tabela_grande(resultado_busca[colunas_ver].head(20).copy())
                     else:
@@ -2942,28 +3230,61 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
 
                 st.divider()
                 st.markdown("#### Gráficos Sincronizados de Dinâmica e Propulsão")
-                fig_dash = make_subplots(rows=6, cols=1, shared_xaxes=True, vertical_spacing=0.03, specs=[[{"secondary_y": True}], [{"secondary_y": False}], [{"secondary_y": False}], [{"secondary_y": False}], [{"secondary_y": False}], [{"secondary_y": False}]], subplot_titles=("1. Altitude MSL (ft) e Velocidade IAS (kt)", "2. Fator de Carga Normal (Força G)", "3. Torque do Motor (lb.ft)", "4. Temperatura Inter-Turbinas - T5 / ITT (ºC)", "5. Rotação do Gerador de Gás - Ng (%)", "6. Rotação da Hélice - Nh (%)"))
-                cores_motores = ['#10b981', '#f59e0b', '#f97316', '#8b5cf6']
-                cores_itt = ['#d97706', '#ef4444', '#ea580c', '#dc2626']
-                cores_ng = ['#9333ea', '#0284c7', '#0d9488', '#ea580c']
-                cores_nh = ['#ca8a04', '#16a34a', '#475569', '#64748b']
+                if e_pistao:
+                    fig_dash = make_subplots(
+                        rows=6, cols=1, shared_xaxes=True, vertical_spacing=0.03,
+                        specs=[[{"secondary_y": True}], [{"secondary_y": False}], [{"secondary_y": True}], [{"secondary_y": False}], [{"secondary_y": False}], [{"secondary_y": True}]],
+                        subplot_titles=(
+                            "1. Altitude MSL (ft) e Velocidade IAS (kt)",
+                            "2. Fator de Carga Normal (Força G)",
+                            "3. Rotação (RPM) e Pressão de Admissão - MAP (inHg)",
+                            "4. Temperatura dos Gases de Escape - EGT 1 a 6 (ºF)",
+                            "5. Temperatura da Cabeça dos Cilindros - CHT 1 a 6 (ºF)",
+                            "6. Pressão de Combustível (PSI) e Pressão de Óleo (PSI)"
+                        )
+                    )
+                    if 'AltMSL' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['AltMSL'], name="Altitude (ft)", fill='tozeroy', fillcolor='rgba(37, 99, 235, 0.12)', line=dict(color='#2563eb', width=2)), row=1, col=1, secondary_y=False)
+                    if 'IAS' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['IAS'], name="Velocidade (kt)", line=dict(color='#0891b2', width=2)), row=1, col=1, secondary_y=True)
+                    if 'NormAc' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['NormAc'], name="Força G", fill='tozeroy', fillcolor='rgba(239, 68, 68, 0.12)', line=dict(color='#ef4444', width=2)), row=2, col=1)
+                    if l_g_max is not None: fig_dash.add_hline(y=l_g_max, line_dash="dash", line_color="#ef4444", row=2, col=1)
 
-                if 'AltMSL' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['AltMSL'], name="Altitude (ft)", fill='tozeroy', fillcolor='rgba(37, 99, 235, 0.12)', line=dict(color='#2563eb', width=2)), row=1, col=1, secondary_y=False)
-                if 'IAS' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['IAS'], name="Velocidade (kt)", line=dict(color='#0891b2', width=2)), row=1, col=1, secondary_y=True)
-                if 'NormAc' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['NormAc'], name="Força G", fill='tozeroy', fillcolor='rgba(239, 68, 68, 0.12)', line=dict(color='#ef4444', width=2)), row=2, col=1)
-                if l_g_max is not None: fig_dash.add_hline(y=l_g_max, line_dash="dash", line_color="#ef4444", row=2, col=1)
+                    if 'E1 RPM' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['E1 RPM'], name="RPM", line=dict(color='#10b981', width=2)), row=3, col=1, secondary_y=False)
+                    if 'E1 MAP' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['E1 MAP'], name="MAP (inHg)", line=dict(color='#f59e0b', width=2)), row=3, col=1, secondary_y=True)
+                    if l_rpm_red is not None: fig_dash.add_hline(y=l_rpm_red, line_dash="dash", line_color="#ef4444", row=3, col=1, secondary_y=False)
 
-                for i_m in range(1, qtd_motores_config + 1):
-                    idx_c = (i_m - 1) % 4
-                    if f'E{i_m} Torq ft lbs' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E{i_m} Torq ft lbs'], name=f"Tq M{i_m}", line=dict(color=cores_motores[idx_c], width=2)), row=3, col=1)
-                    if f'E{i_m} ITT' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E{i_m} ITT'], name=f"T5 M{i_m}", line=dict(color=cores_itt[idx_c], width=2)), row=4, col=1)
-                    if f'E{i_m} NG' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E{i_m} NG'], name=f"Ng M{i_m} (%)", line=dict(color=cores_ng[idx_c], width=2)), row=5, col=1)
-                    if f'E{i_m} NP %' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E{i_m} NP %'], name=f"Nh M{i_m} (%)", line=dict(color=cores_nh[idx_c], width=2)), row=6, col=1)
+                    cores_cil = ['#38bdf8', '#10b981', '#f59e0b', '#a855f7', '#fb7185', '#ef4444']
+                    for cil in range(1, 7):
+                        if f'E1 EGT{cil}' in df.columns:
+                            fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E1 EGT{cil}'], name=f"EGT {cil} (ºF)", line=dict(color=cores_cil[cil-1], width=1.8)), row=4, col=1)
+                        if f'E1 CHT{cil}' in df.columns:
+                            fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E1 CHT{cil}'], name=f"CHT {cil} (ºF)", line=dict(color=cores_cil[cil-1], width=1.8)), row=5, col=1)
+                    if l_cht_red is not None: fig_dash.add_hline(y=l_cht_red, line_dash="dash", line_color="#ef4444", row=5, col=1)
 
-                if l_tq_red is not None: fig_dash.add_hline(y=l_tq_red, line_dash="dash", line_color="#ef4444", row=3, col=1)
-                if l_itt_red is not None: fig_dash.add_hline(y=l_itt_red, line_dash="dash", line_color="#ef4444", row=4, col=1)
-                if l_ng_red is not None: fig_dash.add_hline(y=l_ng_red, line_dash="dash", line_color="#ef4444", row=5, col=1)
-                if l_nh_red is not None: fig_dash.add_hline(y=l_nh_red, line_dash="dash", line_color="#ef4444", row=6, col=1)
+                    if 'E1 FPres' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['E1 FPres'], name="Press. Comb. (PSI)", line=dict(color='#06b6d4', width=2)), row=6, col=1, secondary_y=False)
+                    if 'E1 OilP' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['E1 OilP'], name="Press. Óleo (PSI)", line=dict(color='#eab308', width=2)), row=6, col=1, secondary_y=True)
+                else:
+                    fig_dash = make_subplots(rows=6, cols=1, shared_xaxes=True, vertical_spacing=0.03, specs=[[{"secondary_y": True}], [{"secondary_y": False}], [{"secondary_y": False}], [{"secondary_y": False}], [{"secondary_y": False}], [{"secondary_y": False}]], subplot_titles=("1. Altitude MSL (ft) e Velocidade IAS (kt)", "2. Fator de Carga Normal (Força G)", "3. Torque do Motor (lb.ft)", "4. Temperatura Inter-Turbinas - T5 / ITT (ºC)", "5. Rotação do Gerador de Gás - Ng (%)", "6. Rotação da Hélice - Nh (%)"))
+                    cores_motores = ['#10b981', '#f59e0b', '#f97316', '#8b5cf6']
+                    cores_itt = ['#d97706', '#ef4444', '#ea580c', '#dc2626']
+                    cores_ng = ['#9333ea', '#0284c7', '#0d9488', '#ea580c']
+                    cores_nh = ['#ca8a04', '#16a34a', '#475569', '#64748b']
+
+                    if 'AltMSL' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['AltMSL'], name="Altitude (ft)", fill='tozeroy', fillcolor='rgba(37, 99, 235, 0.12)', line=dict(color='#2563eb', width=2)), row=1, col=1, secondary_y=False)
+                    if 'IAS' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['IAS'], name="Velocidade (kt)", line=dict(color='#0891b2', width=2)), row=1, col=1, secondary_y=True)
+                    if 'NormAc' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df['NormAc'], name="Força G", fill='tozeroy', fillcolor='rgba(239, 68, 68, 0.12)', line=dict(color='#ef4444', width=2)), row=2, col=1)
+                    if l_g_max is not None: fig_dash.add_hline(y=l_g_max, line_dash="dash", line_color="#ef4444", row=2, col=1)
+
+                    for i_m in range(1, qtd_motores_config + 1):
+                        idx_c = (i_m - 1) % 4
+                        if f'E{i_m} Torq ft lbs' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E{i_m} Torq ft lbs'], name=f"Tq M{i_m}", line=dict(color=cores_motores[idx_c], width=2)), row=3, col=1)
+                        if f'E{i_m} ITT' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E{i_m} ITT'], name=f"T5 M{i_m}", line=dict(color=cores_itt[idx_c], width=2)), row=4, col=1)
+                        if f'E{i_m} NG' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E{i_m} NG'], name=f"Ng M{i_m} (%)", line=dict(color=cores_ng[idx_c], width=2)), row=5, col=1)
+                        if f'E{i_m} NP %' in df.columns: fig_dash.add_trace(go.Scattergl(x=df['Datetime'], y=df[f'E{i_m} NP %'], name=f"Nh M{i_m} (%)", line=dict(color=cores_nh[idx_c], width=2)), row=6, col=1)
+
+                    if l_tq_red is not None: fig_dash.add_hline(y=l_tq_red, line_dash="dash", line_color="#ef4444", row=3, col=1)
+                    if l_itt_red is not None: fig_dash.add_hline(y=l_itt_red, line_dash="dash", line_color="#ef4444", row=4, col=1)
+                    if l_ng_red is not None: fig_dash.add_hline(y=l_ng_red, line_dash="dash", line_color="#ef4444", row=5, col=1)
+                    if l_nh_red is not None: fig_dash.add_hline(y=l_nh_red, line_dash="dash", line_color="#ef4444", row=6, col=1)
 
                 fig_dash.update_layout(template=T['plotly_template'], paper_bgcolor=T['plotly_bg'], plot_bgcolor=T['plotly_bg'], height=1200, hovermode="x unified", margin=dict(l=15, r=15, t=35, b=15), legend=dict(title="Sensores", orientation="v", yanchor="top", y=1, xanchor="left", x=1.02))
                 st.plotly_chart(fig_dash, use_container_width=True)
@@ -2984,7 +3305,14 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
                         fase_final = voo_ativo.tail(60)
                         pico_g_pouso = fase_final['NormAc'].max()
                         vel_aprox = fase_final['IAS'].mean()
-                        st.info(f"**Velocidade Média na Final:** `{vel_aprox:.1f} kt` (Limite Flape Pouso T-27M: `148 kt`)")
+                        if e_pistao:
+                            st.info(f"**Velocidade Média na Final:** `{vel_aprox:.1f} kt` (Arco Branco T-25M: `55 – 62 kt` | Flape: `105 kt`)")
+                            if 'Latitude' in fase_final.columns and 'Longitude' in fase_final.columns:
+                                r_toque = fase_final.iloc[-1]
+                                if pd.notna(r_toque.get('Latitude')) and pd.notna(r_toque.get('Longitude')):
+                                    st.caption(f"Coordenadas do Toque: `{r_toque['Latitude']:.5f}, {r_toque['Longitude']:.5f}` | Elevação GPS: `{r_toque.get('AltMSL', 0):.0f} ft`")
+                        else:
+                            st.info(f"**Velocidade Média na Final:** `{vel_aprox:.1f} kt` (Limite Flape Pouso T-27M: `148 kt`)")
                         if pico_g_pouso > 2.0: st.error(f"**Pouso Brusco / Excedência Flape Baixado (>2.0G):** Pico de `{pico_g_pouso:.2f} G` registrado.")
                         elif pico_g_pouso > 1.5: st.warning(f"**Pouso Firme:** Pico de `{pico_g_pouso:.2f} G` na pista.")
                         else: st.success(f"**Pouso Suave:** Toque estabilizado em `{pico_g_pouso:.2f} G`.")
@@ -2995,7 +3323,10 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
                         if not df_acro.empty:
                             st.markdown(f"**Registros de elevada atitude (Pitch > 45º ou Roll > 60º):** `{len(df_acro)}` amostras.")
                             colunas_acro = ['Lcl Time', 'AltMSL', 'IAS', 'Pitch', 'Roll', 'NormAc']
-                            for j in range(1, qtd_motores_config + 1): colunas_acro.extend([f'E{j} Torq ft lbs', f'E{j} ITT', f'E{j} NG', f'E{j} NP %'])
+                            if e_pistao:
+                                colunas_acro.extend(['E1 RPM', 'E1 MAP', 'E1 EGT_Max', 'E1 CHT_Max'])
+                            else:
+                                for j in range(1, qtd_motores_config + 1): colunas_acro.extend([f'E{j} Torq ft lbs', f'E{j} ITT', f'E{j} NG', f'E{j} NP %'])
                             colunas_acro = [c for c in colunas_acro if c in df.columns]
                             exibir_tabela_grande(df_acro.sort_values(by='NormAc', ascending=False).head(20)[colunas_acro].copy())
                         else:
@@ -3053,7 +3384,10 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
                         return fmt.format(val)
 
                     df_voo = voo_ativo if not voo_ativo.empty else df
-                    df_mot = df[df['E1 NG'] > 50] if 'E1 NG' in df.columns else df_voo
+                    if e_pistao:
+                        df_mot = df[df['E1 RPM'] > 500] if ('E1 RPM' in df.columns and (df['E1 RPM'] > 500).any()) else df_voo
+                    else:
+                        df_mot = df[df['E1 NG'] > 50] if 'E1 NG' in df.columns else df_voo
 
                     seg_g3 = int((df_voo['NormAc'] >= 3.0).sum()) if 'NormAc' in df_voo.columns else 0
                     seg_g4 = int((df_voo['NormAc'] >= 4.0).sum()) if 'NormAc' in df_voo.columns else 0
@@ -3084,11 +3418,115 @@ Redija um ESTUDO TÉCNICO EXAUSTIVO comparando o Voo A (Baseline / Referência) 
                     pico_ng = df['E1 NG'].max() if 'E1 NG' in df.columns else 0
                     pico_nh = df['E1 NP %'].max() if 'E1 NP %' in df.columns else 0
 
+                    pico_rpm_c = df['E1 RPM'].max() if 'E1 RPM' in df.columns else 0
+                    pico_map_c = df['E1 MAP'].max() if 'E1 MAP' in df.columns else 0
+                    pico_cht_c = df['E1 CHT_Max'].max() if 'E1 CHT_Max' in df.columns else 0
+                    pico_egt_c = df['E1 EGT_Max'].max() if 'E1 EGT_Max' in df.columns else 0
+                    spread_egt_c = df_voo['E1 EGT_Spread'].max() if ('E1 EGT_Spread' in df_voo.columns and not df_voo['E1 EGT_Spread'].dropna().empty) else 0
+
                     with st.spinner("Processando análise completa do perfil de voo, célula e motor..."):
                         try:
                             texto_alertas = "\n".join([f"- {a}" for a in alertas]) if alertas else "- Nenhuma excedência de arco amarelo ou vermelho registrada."
 
-                            prompt = f"""
+                            if e_pistao:
+                                res_cils = []
+                                for cil in range(1, 7):
+                                    res_cils.append(
+                                        f"  * Cilindro {cil}: EGT Média {_safe(df_voo, f'E1 EGT{cil}', 'mean', '{:.0f}')} ºF | Mín Voo {_safe(df_voo, f'E1 EGT{cil}', 'min', '{:.0f}')} ºF | Máx {_safe(df_voo, f'E1 EGT{cil}', 'max', '{:.0f}')} ºF || "
+                                        f"CHT Média {_safe(df_voo, f'E1 CHT{cil}', 'mean', '{:.0f}')} ºF | Máx {_safe(df_voo, f'E1 CHT{cil}', 'max', '{:.0f}')} ºF"
+                                    )
+                                txt_cils = "\n".join(res_cils)
+                                r_last_v = df_voo.iloc[-1] if not df_voo.empty else df.iloc[-1]
+                                coord_pouso = f"{r_last_v['Latitude']:.5f}, {r_last_v['Longitude']:.5f} (Alt MSL: {r_last_v.get('AltMSL', 0):.0f} ft)" if pd.notna(r_last_v.get('Latitude')) else "N/D"
+
+                                prompt = f"""
+Elabore uma ANÁLISE TÉCNICA DETALHADA do voo abaixo da aeronave a pistão {projeto_atual} (Motor Lycoming IO-540-K1D5 - 6 Cilindros), analisando EXCLUSIVAMENTE os sensores gravados pelo Garmin GDU 1060 TXi.
+
+=== 1. CRONOLOGIA E LOCAL DE POUSO ===
+- Aeronave / Perfil: {projeto_atual} ({tipo_projeto} | Motor a Pistão 6 Cilindros)
+- Acionamento: {tempos.get('acionamento', 'N/D')} | Decolagem: {tempos.get('decolagem', 'N/D')}
+- Pouso: {tempos.get('pouso', 'N/D')} | Corte: {tempos.get('corte', 'N/D')}
+- Tempo Efetivo de Voo: {tempos.get('t_voo', 'N/D')}
+- Coordenadas e Elevação no Toque: {coord_pouso}
+
+=== 2. PARÂMETROS DE VOO, ATITUDE E CÉLULA (EM VOO) ===
+- Altitude MSL (ft): Média {_safe(df_voo, 'AltMSL', 'mean', '{:.0f}')} ft | Máxima {_safe(df_voo, 'AltMSL', 'max', '{:.0f}')} ft
+- Velocidade Indicada IAS (kt): Média {_safe(df_voo, 'IAS', 'mean', '{:.1f}')} kt | P95 {_safe(df_voo, 'IAS', 'p95', '{:.1f}')} kt | Máxima {_safe(df_voo, 'IAS', 'max', '{:.1f}')} kt (VNE: 240 kt)
+- Arfagem Pitch (º): Mínima {_safe(df_voo, 'Pitch', 'min', '{:.1f}')}º | Máxima {_safe(df_voo, 'Pitch', 'max', '{:.1f}')}º
+- Rolagem Roll (º): Mínima {_safe(df_voo, 'Roll', 'min', '{:.1f}')}º | Máxima {_safe(df_voo, 'Roll', 'max', '{:.1f}')}º
+- Registros em Atitude Elevada (|Pitch| > 45º ou |Roll| > 60º): {amostras_acro} amostras
+- Força G (NormAc): Mínima {min_g:.2f}G | Média {_safe(df_voo, 'NormAc', 'mean', '{:.2f}')}G | Máxima +{max_g:.2f}G (Limites: {l_g_min}G a +{l_g_max}G)
+- Aproximação Final e Pouso (últimas 60 amostras): IAS média {ias_final} kt | Pico de Força G no toque {g_pouso}G
+
+=== 3. PARÂMETROS DO MOTOR LYCOMING IO-540 (EM VOO / REGIME) ===
+- Rotação (RPM): Média {_safe(df_voo, 'E1 RPM', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 RPM', 'p95', '{:.0f}')} | Máximo {_safe(df, 'E1 RPM', 'max', '{:.0f}')} | Std {_safe(df_voo, 'E1 RPM', 'std', '{:.0f}')} (Red Line: {l_rpm_red} RPM)
+- Admissão - MAP (inHg): Média {_safe(df_voo, 'E1 MAP', 'mean', '{:.1f}')} | P95 {_safe(df_voo, 'E1 MAP', 'p95', '{:.1f}')} | Máximo {_safe(df, 'E1 MAP', 'max', '{:.1f}')} | Std {_safe(df_voo, 'E1 MAP', 'std', '{:.1f}')} (Red Line: {l_map_red} inHg)
+- Pico CHT Máximo (ºF): Média {_safe(df_voo, 'E1 CHT_Max', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 CHT_Max', 'p95', '{:.0f}')} | Máximo {_safe(df_mot, 'E1 CHT_Max', 'max', '{:.0f}')} | Std {_safe(df_voo, 'E1 CHT_Max', 'std', '{:.1f}')} (Amarelo: {l_cht_yel} ºF | Red Line: {l_cht_red} ºF)
+- Pico EGT Máximo (ºF): Média {_safe(df_voo, 'E1 EGT_Max', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 EGT_Max', 'p95', '{:.0f}')} | Máximo {_safe(df_mot, 'E1 EGT_Max', 'max', '{:.0f}')} | Spread Máx EGT em voo: {_safe(df_voo, 'E1 EGT_Spread', 'max', '{:.0f}')} ºF
+- Pressão de Combustível - FPres (PSI): Mín Voo {_safe(df_voo, 'E1 FPres', 'min', '{:.1f}')} | Média {_safe(df_voo, 'E1 FPres', 'mean', '{:.1f}')} | Máxima {_safe(df_mot, 'E1 FPres', 'max', '{:.1f}')} PSI
+- Detalhamento Individual dos 6 Cilindros (EGT e CHT):
+{txt_cils}
+
+=== 4. SISTEMA DE LUBRIFICAÇÃO E ELÉTRICA (MOTOR EM REGIME RPM > 500) ===
+- Temperatura do Óleo - OilT (ºF): Média {_safe(df_mot, 'E1 OilT', 'mean', '{:.0f}')} ºF | Máxima {_safe(df_mot, 'E1 OilT', 'max', '{:.0f}')} ºF (Verde: {l_oilt_min}-{l_oilt_red} ºF | Red Line: {l_oilt_red} ºF)
+- Pressão do Óleo - OilP (PSI): Mínima {_safe(df_mot, 'E1 OilP', 'min', '{:.0f}')} PSI | Média {_safe(df_mot, 'E1 OilP', 'mean', '{:.0f}')} PSI | Máxima {_safe(df_mot, 'E1 OilP', 'max', '{:.0f}')} PSI (Verde: 60-90 PSI | Red Line: {l_oilp_min} a {l_oilp_red} PSI)
+- Barramento Elétrico (Volts / Amps): Tensão Mínima {_safe(df_mot, 'bus1volts', 'min', '{:.1f}')} V | Média {_safe(df_mot, 'bus1volts', 'mean', '{:.1f}')} V | Corrente Alt Máx {_safe(df_mot, 'alt1amps', 'max', '{:.1f}')} A
+
+=== 5. EXCEDÊNCIAS E ANOMALIAS DE MOTOR PRÉ-AUDITADAS PELO SISTEMA ===
+{texto_alertas}
+
+=== FORMATO OBRIGATÓRIO (TABELAS MANDATÓRIAS) ===
+- NÃO use linhas '---'. Nunca use separador de milhar nos números.
+- OBRIGATÓRIO apresentar as seções 1, 2, 3 e 4 em TABELAS MARKDOWN exatamente como abaixo, seguidas de 2 a 3 tópicos (`*`) interpretando diretamente os valores reais medidos neste voo (NUNCA escreva verbos de checklist como "Avaliar", "Verificar", "Monitorar" ou "Identificar").
+- OBRIGATÓRIO detalhar na Seção 5 todas as excedências e a sequência cronológica completa da anomalia de motor/cilindro e do pouso, informando horários, altitudes, velocidades e temperaturas dos cilindros. Nunca afirme que o voo ficou "dentro dos limites" se houver qualquer excedência listada.
+
+# ANÁLISE TÉCNICA DETALHADA DE VOO E PERFORMANCE - T-25M (PISTÃO)
+## 1. CRONOLOGIA, PERFIL DE VOO E LOCAL DO POUSO
+| Parâmetro | Valor Registrado |
+| :--- | :--- |
+| Acionamento / Decolagem / Pouso / Corte | ... |
+| Tempo Efetivo de Voo | ... |
+| Altitude MSL Média / Máxima (ft) | ... |
+| Velocidade IAS Média / P95 / Máxima (kt) | ... |
+| Coordenadas e Elevação do Pouso | ... |
+
+## 2. ATITUDES, ENVELOPE ESTRUTURAL (FORÇA G) E TOQUE
+| Parâmetro | Mínimo | Média | Máximo | Referência |
+| :--- | :--- | :--- | :--- | :--- |
+| Força G (NormAc) | ... | ... | ... | {l_g_min}G a +{l_g_max}G |
+| Arfagem - Pitch (º) | ... | - | ... | Atitudes >45º: {amostras_acro} |
+| Rolagem - Roll (º) | ... | - | ... | Voo invertido: {seg_inv_max}s |
+| Pouso (IAS Final / Pico G Toque) | - | {ias_final} kt | {g_pouso} G | Arco Branco: 55-62 kt |
+
+## 3. PERFORMANCE DO MOTOR LYCOMING IO-540 E DOS 6 CILINDROS
+| Parâmetro | Média | P95 | Máximo | Oscilação (Std) | Red Line |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Rotação do Motor - RPM | ... | ... | ... | ... | {l_rpm_red} |
+| Pressão de Admissão - MAP (inHg) | ... | ... | ... | ... | {l_map_red} |
+| CHT Máximo dos 6 Cilindros (ºF) | ... | ... | ... | ... | {l_cht_red} |
+| EGT Máximo dos 6 Cilindros (ºF) | ... | ... | ... | ... | {l_egt_red} |
+
+| Cilindro | EGT Média (ºF) | EGT Mínima em Voo (ºF) | EGT Máxima (ºF) | CHT Média (ºF) | CHT Máxima (ºF) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Cilindro 1 | ... | ... | ... | ... | ... |
+| Cilindro 2 | ... | ... | ... | ... | ... |
+| Cilindro 3 | ... | ... | ... | ... | ... |
+| Cilindro 4 | ... | ... | ... | ... | ... |
+| Cilindro 5 | ... | ... | ... | ... | ... |
+| Cilindro 6 | ... | ... | ... | ... | ... |
+
+## 4. LUBRIFICAÇÃO, COMBUSTÍVEL E SISTEMA ELÉTRICO (EM REGIME)
+| Parâmetro | Mínimo | Média | Máximo | Faixa / Limite |
+| :--- | :--- | :--- | :--- | :--- |
+| Temperatura do Óleo - OilT (ºF) | - | ... | ... | {l_oilt_min} a {l_oilt_red} ºF |
+| Pressão do Óleo - OilP (PSI) | ... | ... | ... | {l_oilp_min} a {l_oilp_red} PSI |
+| Pressão de Combustível - FPres (PSI) | ... | ... | ... | 7.5 a 9.75 PSI (RPM Máx) |
+| Tensão do Barramento (Volts) | ... | ... | ... | Mín 20.0 V |
+
+## 5. DETALHAMENTO DAS EXCEDÊNCIAS E ANÁLISE DA ANOMALIA EM VOO
+"""
+                            else:
+                                prompt = f"""
 Elabore uma ANÁLISE TÉCNICA DETALHADA do voo abaixo, analisando EXCLUSIVAMENTE os parâmetros monitorados pela telemetria da aeronave {projeto_atual}.
 
 === 1. CRONOLOGIA REAL DO VOO ===
@@ -3111,7 +3549,8 @@ Elabore uma ANÁLISE TÉCNICA DETALHADA do voo abaixo, analisando EXCLUSIVAMENTE
 - Torque (lb.ft): Média {_safe(df_voo, 'E1 Torq ft lbs', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 Torq ft lbs', 'p95', '{:.0f}')} | Máximo {_safe(df, 'E1 Torq ft lbs', 'max', '{:.0f}')} | Std {_safe(df_voo, 'E1 Torq ft lbs', 'std', '{:.0f}')} (Red Line: {l_tq_red} lb.ft)
 - Temperatura T5 / ITT (ºC): Média {_safe(df_voo, 'E1 ITT', 'mean', '{:.0f}')} | P95 {_safe(df_voo, 'E1 ITT', 'p95', '{:.0f}')} | Máximo {_safe(df, 'E1 ITT', 'max', '{:.0f}')} | Std {_safe(df_voo, 'E1 ITT', 'std', '{:.1f}')} (Amarelo: {l_itt_yel} ºC | Red Line: {l_itt_red} ºC)
 - Gerador de Gás Ng (%): Média {_safe(df_voo, 'E1 NG', 'mean', '{:.1f}')} | P95 {_safe(df_voo, 'E1 NG', 'p95', '{:.1f}')} | Máximo {_safe(df, 'E1 NG', 'max', '{:.1f}')} | Std {_safe(df_voo, 'E1 NG', 'std', '{:.2f}')} (Amarelo: {l_ng_yel}% | Red Line: {l_ng_red}%)
-- Rotação da Hélice Nh (%): Média {_safe(df_voo, 'E1 NP %', 'mean', '{:.1f}')} | P95 {_safe(df_voo, 'E1 NP %', 'p95', '{:.1f}')} | Máximo {_safe(df, 'E1 NP %', 'max', '{:.1f}')} | Std {_safe(df_voo, 'E1 NP %', 'std', '{:.2f}')} (Red Line: {l_nh_red}%)- Acoplamento no Torque Máximo: T5/ITT = {itt_no_tq_max} | Ng = {ng_no_tq_max} | Altitude = {alt_no_tq_max}
+- Rotação da Hélice Nh (%): Média {_safe(df_voo, 'E1 NP %', 'mean', '{:.1f}')} | P95 {_safe(df_voo, 'E1 NP %', 'p95', '{:.1f}')} | Máximo {_safe(df, 'E1 NP %', 'max', '{:.1f}')} | Std {_safe(df_voo, 'E1 NP %', 'std', '{:.2f}')} (Red Line: {l_nh_red}%)
+- Acoplamento no Torque Máximo: T5/ITT = {itt_no_tq_max} | Ng = {ng_no_tq_max} | Altitude = {alt_no_tq_max}
 
 === 4. SISTEMA DE LUBRIFICAÇÃO (MOTOR EM REGIME Ng > 50%) ===
 - Temperatura do Óleo (OilT): Média {_safe(df_mot, 'E1 OilT_Celsius', 'mean', '{:.0f}')} ºC | Máxima {_safe(df_mot, 'E1 OilT_Celsius', 'max', '{:.0f}')} ºC (Red Line: {l_oilt_red} ºC)
@@ -3166,9 +3605,14 @@ Elabore uma ANÁLISE TÉCNICA DETALHADA do voo abaixo, analisando EXCLUSIVAMENTE
                             st.session_state.status_ia_solo = ("ok", f"Análise técnica gerada com sucesso (modelo: {mod_usado}).")
                             st.rerun()
                         except Exception as e:
-                            st.session_state.obs_graficos = gerar_parecer_contingencia(
-                                max_g, min_g, pico_tq, pico_itt, pico_ng, pico_nh, alertas
-                            )
+                            if e_pistao:
+                                st.session_state.obs_graficos = gerar_parecer_contingencia_pistao(
+                                    max_g, min_g, pico_rpm_c, pico_map_c, pico_cht_c, pico_egt_c, spread_egt_c, alertas
+                                )
+                            else:
+                                st.session_state.obs_graficos = gerar_parecer_contingencia(
+                                    max_g, min_g, pico_tq, pico_itt, pico_ng, pico_nh, alertas
+                                )
                             st.session_state["_sync_solo_ia"] = True
                             st.session_state.status_ia_solo = ("warn", f"API de IA indisponível ({e}). Foi gerado o resumo automático local.")
                             st.rerun()
