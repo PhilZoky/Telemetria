@@ -110,12 +110,20 @@ html, body, [data-testid="stApp"], .stApp, [data-testid="stAppViewContainer"], [
     background: {t['bg_app']} !important;
     color: {t['txt_main']} !important;
 }}
-#MainMenu, [data-testid="stToolbar"], [data-testid="stDecoration"], footer {{
+#MainMenu, [data-testid="stToolbarActions"], [data-testid="stMainMenu"], [data-testid="stAppDeployButton"], [data-testid="stDecoration"], footer {{
     display: none !important;
     visibility: hidden !important;
 }}
 [data-testid="stHeader"] {{
     background-color: transparent !important;
+}}
+[data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"] {{
+    display: flex !important;
+    visibility: visible !important;
+}}
+[data-testid="stExpandSidebarButton"] svg, [data-testid="collapsedControl"] svg {{
+    fill: {t['txt_main']} !important;
+    color: {t['txt_main']} !important;
 }}
 .block-container {{
     padding-top: 2.2rem !important;
@@ -767,7 +775,15 @@ def carregar_perfis():
     for k_p, v_p in dados.items():
         if "tipo_motor" not in v_p:
             v_p["tipo_motor"] = "Pistão (6 Cilindros)" if "T-25" in k_p.upper() else "Turbina / Turboélice"
-    return dados
+    # Mantém T-27M (Oficial) e T-25M (Oficial) sempre no topo do seletor
+    ordenados = {}
+    for k_of in ["T-27M (Oficial)", "T-25M (Oficial)"]:
+        if k_of in dados:
+            ordenados[k_of] = dados[k_of]
+    for k_p, v_p in dados.items():
+        if k_p not in ordenados:
+            ordenados[k_p] = v_p
+    return ordenados
 
 def salvar_perfis(perfis):
     return salvar_json_nuvem(ARQUIVO_PERFIS, perfis)
